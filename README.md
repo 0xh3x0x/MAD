@@ -32,7 +32,7 @@
 </p>
 
 <p align="center">
-  <b><a href="https://mindflayer-realm.vercel.app/">0xh3x0x.github.io/MAD</a></b> — the themed companion site, with the
+  <b><a href="https://mindflayer-realm.vercel.app/">mindflayer-realm.vercel.app</a></b> — the themed companion site, with the
   install guide, lab overview and topology, built in Next.js + React.
 </p>
 
