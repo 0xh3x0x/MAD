@@ -1,0 +1,9 @@
+---
+# Tiny reachability probe used by mad.py to decide a host's state.
+# Run with --limit <group> and -e ansible_user/ansible_password to test a
+# specific credential. rc 0 == WinRM answered with those creds.
+- name: Probe WinRM
+  hosts: all
+  gather_facts: false
+  tasks:
+    - ansible.windows.win_ping:

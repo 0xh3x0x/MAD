@@ -1,0 +1,56 @@
+---
+# aces.yml — object-takeover / ACL-chain ACEs (right-based edges).
+# Consumes acl_vulns (set in main.yml). One ACE per vulns.yml entry that
+# carries params.right: GenericAll / GenericWrite / WriteDacl / WriteOwner /
+# ForceChangePassword / WriteMembers / AddMember / WriteAllowedToDelegateTo.
+- name: Grant object-takeover / ACL-chain ACEs
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $ErrorActionPreference = 'Stop'
+
+      # Extended-right / attribute schema GUIDs
+      $G = @{
+        ForceChangePassword = [GUID]'00299570-246d-11d0-a768-00aa006e0529'
+        member              = [GUID]'bf9679c0-0de6-11d0-a285-00aa003049e2'
+        allowedToDelegateTo = [GUID]'800d94d7-b7a1-42a1-b14d-7cae1423d07f'
+      }
+
+      function Resolve-SID($name){
+        $n = $name.TrimEnd('$')
+        $o = Get-ADObject -Filter "sAMAccountName -eq '$n' -or sAMAccountName -eq '$($n)$'" -Properties objectSid
+        if(-not $o){ throw "principal '$name' not found" }
+        return [System.Security.Principal.SecurityIdentifier]$o.objectSid
+      }
+      function Resolve-DN($name){
+        $n = $name.TrimEnd('$')
+        $o = Get-ADObject -Filter "sAMAccountName -eq '$n' -or sAMAccountName -eq '$($n)$'"
+        if(-not $o){ throw "target '$name' not found" }
+        return $o.DistinguishedName
+      }
+
+      $sid = Resolve-SID '{{ item.params.principal }}'
+      $dn  = Resolve-DN  '{{ item.params.target }}'
+      $acl = Get-Acl "AD:$dn"
+      $allow = [System.Security.AccessControl.AccessControlType]::Allow
+      $right = '{{ item.params.right }}'
+
+      switch ($right) {
+        'ForceChangePassword' {
+          $rule = New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'ExtendedRight',$allow,$G.ForceChangePassword) }
+        'WriteMembers'        {
+          $rule = New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'WriteProperty',$allow,$G.member) }
+        'AddMember'           {
+          $rule = New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'WriteProperty',$allow,$G.member) }
+        'WriteAllowedToDelegateTo' {
+          $rule = New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'WriteProperty',$allow,$G.allowedToDelegateTo) }
+        default {
+          # GenericAll | GenericWrite | WriteDacl | WriteOwner  (also Shadow==GenericWrite)
+          $adr = [System.DirectoryServices.ActiveDirectoryRights]::$right
+          $rule = New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,$adr,$allow) }
+      }
+      $acl.AddAccessRule($rule)
+      Set-Acl -Path "AD:$dn" -AclObject $acl
+      $Ansible.Changed = $true
+  loop: "{{ acl_vulns | selectattr('params.right', 'defined') | list }}"
+  loop_control: { label: "{{ item.id }}: {{ item.params.principal }} -{{ item.params.right }}-> {{ item.params.target }}" }

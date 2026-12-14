@@ -1,0 +1,59 @@
+# =====================================================================
+# MAD — libvirt/KVM provider (vanilla boxes only; NO vulns baked in).
+# Requires: vagrant-libvirt plugin, and boxes that ship a libvirt image.
+# gusztavvargadr boxes publish libvirt variants, so the same names work.
+#
+#   cd providers/libvirt && vagrant up --provider=libvirt
+# =====================================================================
+require 'yaml'
+
+REPO_ROOT = File.expand_path("../..", __dir__)
+config_yml   = YAML.load_file(File.join(REPO_ROOT, "config.yml"))
+machines_yml = YAML.load_file(File.join(REPO_ROOT, "data", "machines.yml"))
+
+WINDOWS_BOX = config_yml.fetch("windows_box", "gusztavvargadr/windows-server-2019-standard")
+LINUX_BOX   = config_yml.fetch("linux_box",   "gusztavvargadr/ubuntu-2204-lts")
+NET_NAME    = "mad_lab_net"
+
+Vagrant.configure("2") do |config|
+  config.vm.boot_timeout = 1200
+
+  machines_yml["machines"].each do |m|
+    next unless config_yml.fetch(m["component"], false)
+
+    config.vm.define "MAD-#{m['name']}" do |node|
+      is_windows = (m["os"] == "windows")
+      node.vm.box = is_windows ? WINDOWS_BOX : LINUX_BOX
+
+      # Disable the default /vagrant synced folder. Unused here and avoids
+      # the mount-step WinRM drop seen on other providers.
+      node.vm.synced_folder ".", "/vagrant", disabled: true
+
+      if is_windows
+        node.vm.communicator  = "winrm"
+        node.winrm.username    = "vagrant"
+        node.winrm.password    = "vagrant"
+        node.winrm.retry_limit = 30
+        node.winrm.retry_delay = 10
+      else
+        node.vm.communicator = "ssh"
+        node.vm.hostname     = m["name"]
+      end
+
+      # Isolated libvirt network (define mad_lab_net as an isolated net first).
+      node.vm.network :private_network,
+                      ip: m["ip"],
+                      libvirt__network_name: NET_NAME,
+                      libvirt__dhcp_enabled: false,
+                      libvirt__forward_mode: "none"
+
+      node.vm.provider :libvirt do |lv|
+        lv.title   = "MAD-#{m['name']}"
+        lv.memory  = m["memory"]
+        lv.cpus    = m["cpus"]
+        lv.cpu_mode = "host-passthrough"   # Windows guests want a sane CPU model
+        lv.machine_virtual_size = 60
+      end
+    end
+  end
+end

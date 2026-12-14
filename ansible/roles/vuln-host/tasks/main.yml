@@ -1,0 +1,54 @@
+---
+# =====================================================================
+# vuln-host — host-resident weaknesses. Self-filters data/vulns.yml.
+#   cached_session_user -> interactive session w/ cleartext creds in LSASS
+#   llmnr_victim        -> scheduled task that leaks NetNTLM via LLMNR
+#   deploy_webapp       -> IIS/PHP app: RFI + unrestricted upload (foothold)
+# =====================================================================
+- name: Load vuln matrix
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Select host vulns for this host
+  set_fact:
+    host_vulns: >-
+      {{ vulnsdata.vulns
+         | selectattr('role', 'equalto', 'vuln-host')
+         | selectattr('host', 'equalto', inventory_hostname)
+         | selectattr('enabled') | list }}
+
+- name: Plant cached interactive sessions (credential theft target)
+  include_tasks: rdp_session.yml
+  loop: "{{ host_vulns | selectattr('params.cached_session_user', 'defined') | list }}"
+  loop_control: { loop_var: v, label: "{{ v.id }}" }
+
+- name: Configure LLMNR/NBT-NS victim behaviour
+  include_tasks: llmnr.yml
+  loop: "{{ host_vulns | selectattr('params.llmnr_victim', 'defined') | list }}"
+  loop_control: { loop_var: v, label: "{{ v.id }}" }
+
+- name: Deploy vulnerable web app (RFI + upload, app-pool as svc.web)
+  include_tasks: webapp.yml
+  loop: "{{ host_vulns | selectattr('params.deploy_webapp', 'defined') | list }}"
+  loop_control: { loop_var: v, label: "{{ v.id }}" }
+
+- name: Disable SMB signing (relay target)
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Services\LanManServer\Parameters
+    name: "{{ item.name }}"
+    data: 0
+    type: dword
+  loop:
+    - { name: requiresecuritysignature }
+    - { name: enablesecuritysignature }
+  when: host_vulns | selectattr('params.disable_smb_signing','defined') | list | length > 0
+
+- name: Enable PrinterBug (Spooler) + PetitPotam coercion surface
+  ansible.windows.win_powershell:
+    script: |
+      Set-Service -Name Spooler -StartupType Automatic
+      Start-Service -Name Spooler
+      $Ansible.Changed = $true
+  when: host_vulns | selectattr('params.enable_spooler','defined') | list | length > 0
+  ignore_errors: true

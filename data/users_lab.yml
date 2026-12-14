@@ -1,0 +1,57 @@
+---
+# =====================================================================
+# LAB.HAWKINS.MAD — child domain (RECONCILED against Notion).
+# Entry surface: BYERS-PC01 (svc.mgmt). Escalation: LAB-SYSTEM01 web/IIS
+# -> svc.web -> SeEnableDelegationPrivilege + KCD write on BRENNER-DC02$.
+# =====================================================================
+
+ous:
+  - "Lab_Staff"
+  - "Scientists"
+  - "Service_Accounts"
+
+groups:
+  - name: "Lab Scientists T1"
+    scope: global
+    ou: "Scientists"
+    description: "Tier-1 scientists (dr.ellis). Delegation/RBCD grouping."
+    members: ["dr.ellis"]
+
+users:
+  - samaccountname: dr.brenner
+    name: "Dr. Martin Brenner"
+    ou: "Lab_Staff"
+    password: "DrBrennerLab$01!"
+    groups: ["Domain Admins"]
+    description: "Child-domain (LAB) Domain Admin."
+
+  # ---- escalation principals ----
+  - samaccountname: dr.ellis
+    name: "Dr. Ellis"
+    ou: "Scientists"
+    password: "sciencelover"
+    groups: ["Lab Scientists T1"]
+    description: "Autologon on LAB-SYSTEM01 (cleartext in LSASS). Batch-logon on BYERS-PC01."
+  - samaccountname: svc.mgmt
+    name: "Management Service"
+    ou: "Service_Accounts"
+    password: "ServiceMASTER"
+    description: "Remote Management Users on BYERS-PC01; holds SeImpersonatePrivilege."
+  - samaccountname: svc.web
+    name: "Web/IIS Service"
+    ou: "Service_Accounts"
+    password: "WebSvc@Lab1983!"     # NOTE: not in the Credentials page — set a lab value; change to the real one.
+    description: "IIS app-pool identity on LAB-SYSTEM01. SeEnableDelegationPrivilege + WriteProperty msDS-AllowedToDelegateTo on BRENNER-DC02$."
+    aliases: [web.svc]
+
+  # ---- population ----
+  - { samaccountname: dr.alexi,        name: "Dr. Alexi",        ou: "Scientists", password: "iloveyou!" }
+  - { samaccountname: colonel.ozerov,  name: "Colonel Ozerov",   ou: "Lab_Staff",  password: "military@man" }
+  - { samaccountname: sam.owens,       name: "Sam Owens",        ou: "Lab_Staff",  password: "password@123" }
+  - { samaccountname: lab.admin,       name: "Lab Admin",        ou: "Lab_Staff",  password: "LabAdmin#1983!", description: "Local-admin-style staff account." }
+  - { samaccountname: erica.sinclair,  name: "Erica Sinclair",   ou: "Lab_Staff",  password: "americangirl" }
+  - { samaccountname: kali.prasad,     name: "Kali Prasad (008)",ou: "Scientists", password: "ilovemysister11" }
+  - { samaccountname: eddie.munson,    name: "Eddie Munson",     ou: "Lab_Staff",  password: "devilbats05" }
+  - { samaccountname: subject.eleven,  name: "Subject Eleven",   ou: "Scientists", password: "ElevenHasSuperPower!" }
+  - { samaccountname: lead.scientist,  name: "Lead Scientist",   ou: "Scientists", password: "sciencelover" }
+  - { samaccountname: shepard.william, name: "William Shepard",  ou: "Lab_Staff",  password: "shepard.william" }

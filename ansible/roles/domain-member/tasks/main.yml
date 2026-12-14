@@ -1,0 +1,53 @@
+---
+# =====================================================================
+# domain-member — joins servers/workstations to their domain.
+# Runs on 'servers' + 'workstations' (NOT on domain_controllers).
+# domain_fqdn/netbios come from the host's domain group_vars.
+# =====================================================================
+- name: Point DNS at the domain controller
+  ansible.windows.win_dns_client:
+    adapter_names: "*"
+    dns_servers: "{{ dns_servers }}"
+
+# Joining needs this machine to actually CONTACT a DC of the target domain, not
+# merely resolve its SRV record. A freshly promoted child DC publishes its DNS
+# SRV record seconds before Netlogon answers a DC-locator ping, and a DNS-only
+# check passes in that gap — then the join fails "the specified domain either
+# does not exist or could not be contacted". So probe with the real locator
+# (nltest /dsgetdc does a CLDAP ping) and only proceed when a DC truly answers.
+- name: Wait until a {{ domain_fqdn }} DC is locatable AND contactable
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      Clear-DnsClientCache
+      & nltest /dsgetdc:{{ domain_fqdn }} /force | Out-Null
+      $Ansible.Result  = @{ ready = ($LASTEXITCODE -eq 0) }
+      $Ansible.Changed = $false
+  register: member_locator
+  until: member_locator.result.ready
+  retries: 40
+  delay: 20
+
+# Even after the locator answers, the first bind can still race DC startup, so
+# retry the join itself a few times instead of failing the whole run on a
+# transient "could not be contacted".
+- name: Join {{ machine_name }} to {{ domain_fqdn }}
+  microsoft.ad.membership:
+    dns_domain_name: "{{ domain_fqdn }}"
+    domain_admin_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    domain_admin_password: "{{ domain_admin_password }}"
+    hostname: "{{ machine_name }}"
+    state: domain
+    reboot: true
+  register: join
+  until: join is success
+  retries: 6
+  delay: 30
+
+# microsoft.ad.membership with reboot:true already reboots and waits; just make
+# sure WinRM is back before the next play touches this host.
+- name: Wait for WinRM again after the domain-join reboot
+  ansible.builtin.wait_for_connection:
+    delay: 5
+    timeout: 420
+  when: join is changed

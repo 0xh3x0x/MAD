@@ -1,0 +1,121 @@
+# =====================================================================
+# MAD — VMware provider (vanilla boxes only; NO vulns baked in).
+# Works with VMware Workstation (Windows/Linux) or Fusion (macOS).
+# Needs: the vagrant-vmware-desktop plugin + the VMware Vagrant Utility.
+# VMware coexists with Hyper-V/WSL2, so no need to disable anything.
+#
+#   cd providers/vmware && vagrant up
+# =====================================================================
+require 'yaml'
+require 'base64'
+
+REPO_ROOT = File.expand_path("../..", __dir__)
+config_yml   = YAML.load_file(File.join(REPO_ROOT, "config.yml"))
+machines_yml = YAML.load_file(File.join(REPO_ROOT, "data", "machines.yml"))
+
+WINDOWS_BOX = config_yml.fetch("windows_box", "gusztavvargadr/windows-server-2019-standard")
+LINUX_BOX   = config_yml.fetch("linux_box",   "gusztavvargadr/ubuntu-2204-lts")
+GUI         = config_yml.fetch("vm_gui", false)
+
+def enabled?(config_yml, component)
+  config_yml.fetch(component, false)
+end
+
+Vagrant.configure("2") do |config|
+  config.vm.boot_timeout = 1800
+
+  machines_yml["machines"].each do |m|
+    next unless enabled?(config_yml, m["component"])
+
+    config.vm.define "MAD-#{m['name']}" do |node|
+      is_windows = (m["os"] == "windows")
+      node.vm.box      = is_windows ? WINDOWS_BOX : LINUX_BOX
+      node.vm.hostname = m["name"] unless is_windows
+
+      # Disable the default /vagrant synced folder. We never use it
+      # (provisioner scripts are inline, Ansible runs over WinRM), and on
+      # VMware+Windows the SMB mount ("net use") forcibly drops WinRM
+      # mid-provision -> HTTPClient::KeepAliveDisconnected. Turning it off
+      # removes that failure for everyone.
+      node.vm.synced_folder ".", "/vagrant", disabled: true
+
+      if is_windows
+        node.vm.communicator   = "winrm"
+        node.winrm.username     = "vagrant"
+        node.winrm.password     = "vagrant"
+        node.winrm.retry_limit  = 180
+        node.winrm.retry_delay  = 10
+      else
+        node.vm.communicator = "ssh"
+      end
+
+      # Static lab network (VMware creates a host-only vmnet for this subnet).
+      node.vm.network "private_network",
+                      ip: m["ip"],
+                      netmask: machines_yml["network"]["netmask"]
+
+      node.vm.provider "vmware_desktop" do |v|
+        v.gui                 = GUI
+        v.vmx["memsize"]      = m["memory"].to_s
+        v.vmx["numvcpus"]     = m["cpus"].to_s
+        v.vmx["displayname"]  = "MAD-#{m['name']}"
+        # Reliable NIC model for Windows guests
+        v.vmx["ethernet0.virtualdev"] = "e1000e"
+        v.enable_vmrun_ip_lookup = true
+      end
+
+      # ---------------------------------------------------------------
+      # NETWORKING MODEL (the hard-won part).
+      #
+      # VMware on Windows will NOT configure the secondary (host-only)
+      # adapter inside the guest, so the static `private_network` IP above
+      # is never applied by Vagrant. Our earlier fix — a shell provisioner
+      # that set the IP from inside the guest — kept failing, because a
+      # Vagrant shell provisioner *uploads its script over WinRM*, and that
+      # upload gets force-closed by VMware's WinRM right after the NIC step
+      # (HTTPClient::KeepAliveDisconnected / WSMAN 995 -> Vagrant deletes
+      # the VM). Reconfiguring the NIC from within that same session makes
+      # it worse.
+      #
+      # Permanent fix: don't provision networking here at all. Ansible
+      # connects over the NAT-forwarded WinRM port — the SAME 127.0.0.1
+      # channel Vagrant itself uses to talk to the box — and assigns the
+      # lab IP to the secondary adapter from there, with real wait/retry
+      # control. Because Ansible rides the NAT adapter, configuring the
+      # *other* (host-only) adapter never drops its own connection.
+      #
+      # We pin the WinRM forward to a deterministic host port derived from
+      # the lab IP's last octet (e.g. .110 -> 55110) so gen_inventory.py
+      # can compute the exact same port without querying Vagrant.
+      # ---------------------------------------------------------------
+      if is_windows
+        win_port = 55000 + m["ip"].split(".").last.to_i
+        node.vm.network "forwarded_port",
+                        guest: 5985, host: win_port,
+                        id: "winrm", auto_correct: false
+      else
+        # Same idea on Linux: apply detached so it can't drop the SSH session.
+        node.vm.provision "shell", privileged: true, inline: <<-SH
+          set +e
+          GW_IFACE=$(ip -o -4 route show to default | awk '{print $5}' | head -1)
+          SECOND=$(ls /sys/class/net | grep -vE '^(lo|docker|veth)' | grep -v "$GW_IFACE" | head -1)
+          [ -z "$SECOND" ] && SECOND=$(ls /sys/class/net | grep -vE '^(lo|docker)' | tail -1)
+          cat >/etc/netplan/99-mad.yaml <<EOF
+network:
+  version: 2
+  ethernets:
+    $SECOND:
+      dhcp4: no
+      addresses: [#{m['ip']}/24]
+      nameservers:
+        addresses: [#{m['dns'].first}]
+EOF
+          chmod 600 /etc/netplan/99-mad.yaml
+          nohup sh -c 'sleep 8; netplan apply' >/dev/null 2>&1 &
+          echo "[MAD] scheduled #{m['ip']} on $SECOND"
+          exit 0
+        SH
+      end
+    end
+  end
+end

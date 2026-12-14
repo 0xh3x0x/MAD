@@ -1,3 +1,11 @@
+attack_surface: lab
+difficulty: realistic
+enable_logshipper: false
+enable_sysmon: false
 install_adcs: true
 install_child_ad: true
 install_root_ad: true
+linux_box: bento/ubuntu-22.04
+provider: vmware
+vm_gui: false
+windows_box: gusztavvargadr/windows-server-2019-standard

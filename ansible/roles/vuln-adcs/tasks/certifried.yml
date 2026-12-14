@@ -1,0 +1,13 @@
+---
+# certifried.yml — Certifried (CVE-2022-26923).
+# Raise ms-DS-MachineAccountQuota so a low-priv user can add a machine account
+# and abuse its certificate for authentication.
+- name: Certifried — set ms-DS-MachineAccountQuota
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $dn = (Get-ADDomain).DistinguishedName
+      Set-ADObject -Identity $dn -Replace @{ 'ms-DS-MachineAccountQuota' = 10 }
+      $Ansible.Changed = $true
+  when: esc_enable_certifried | bool
+  ignore_errors: true

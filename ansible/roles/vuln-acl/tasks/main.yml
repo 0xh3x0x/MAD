@@ -1,0 +1,35 @@
+---
+# =====================================================================
+# vuln-acl — ACL/ACE misconfigs. Self-filters data/vulns.yml for
+# role==vuln-acl, host==this, enabled. Implements the HAWKINS ACL domino
+# chain plus RBCD, gMSA-read, and (via right-based ACEs) KCD-write and
+# Shadow-Credential setup.
+#
+# Each misconfig class is its own task file for manageability:
+#   aces.yml  — right-based ACEs (GenericAll/Write, WriteDacl/Owner,
+#               ForceChangePassword, WriteMembers/AddMember, KCD-write)
+#   gmsa.yml  — gMSA retrieve-managed-password right
+#   rbcd.yml  — resource-based constrained delegation
+# =====================================================================
+- name: Load vuln matrix
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Select enabled ACL vulns for this host
+  set_fact:
+    acl_vulns: >-
+      {{ vulnsdata.vulns
+         | selectattr('role', 'equalto', 'vuln-acl')
+         | selectattr('host', 'equalto', inventory_hostname)
+         | selectattr('enabled', 'defined') | selectattr('enabled')
+         | list }}
+
+- name: Right-based ACEs (object-takeover / chain edges)
+  include_tasks: aces.yml
+
+- name: gMSA read right
+  include_tasks: gmsa.yml
+
+- name: Resource-based constrained delegation
+  include_tasks: rbcd.yml

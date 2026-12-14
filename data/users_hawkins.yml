@@ -1,0 +1,122 @@
+---
+# =====================================================================
+# HAWKINS.MAD — users / groups / OUs  (RECONCILED against the Notion
+# Credentials page + Final MindMAP). Passwords are the real lab values.
+# ACL-chain EDGES live in data/vulns.yml (vuln-acl), not here.
+# flags: kerberoast | asreproast | gmsa_reader
+# =====================================================================
+
+ous:
+  - "The_Party"
+  - "The_Lab"
+  - "Hawkins_PD"
+  - "Service_Accounts"
+  - "Arcade_Computers"      # GPO-abuse target OU (ARCADE-PC01 lives here)
+
+groups:
+  - name: "Hellfire Club"
+    scope: global
+    ou: "The_Party"
+    description: "ACL chain L2 — holly.wheeler can WriteMembers here."
+    members: []
+  - name: "Arcade_Users"
+    scope: global
+    ou: "The_Party"
+    description: "ACL chain L4 — WriteDACL target; WriteOwner over will.byers."
+    members: []
+  - name: "Hawkins Police"
+    scope: global
+    ou: "Hawkins_PD"
+    description: "RDP to VECNA-DC01 (session-theft surface)."
+    members: ["hopper.chief", "officer.powell"]
+  - name: "Linux Users"
+    scope: global
+    ou: "Service_Accounts"
+    description: "SSH to DND-SERVER (sssd simple_allow_groups)."
+    members: ["linux.admin"]
+
+# gMSA: read HawkinsGMSA$ -> NTLM -> ForceChangePassword svc.dustin.
+# Also constrained-delegation configured TO ldap/vecna-dc01 (see vulns.yml).
+gmsas:
+  - name: "HawkinsGMSA"
+    dns: "HawkinsGMSA.hawkins.mad"
+    retrievers: ["will.byers"]        # msDS-GroupMSAMembership (ReadGMSA edge)
+
+users:
+  # ---- Domain Admin / final boss ----
+  - samaccountname: vecna
+    name: "Henry Creel (Vecna)"
+    ou: "The_Party"
+    password: "Vecna@Upsidedown1983!"
+    groups: ["Domain Admins"]
+    description: "Final boss DA. eleven holds GenericWrite -> Shadow Credentials."
+
+  # ---- ACL chain principals ----
+  - samaccountname: holly.wheeler
+    name: "Holly Wheeler"
+    ou: "The_Party"
+    password: "HollyPrincess1983"
+    description: "Chain START. WriteMembers on Hellfire Club."
+  - samaccountname: max.mayfield
+    name: "Max Mayfield"
+    ou: "The_Party"
+    password: "#1skateboardergirl"
+    description: "Chain L3. Hellfire Club has GenericWrite here; has WriteDACL on Arcade_Users."
+  - samaccountname: will.byers
+    name: "Will Byers"
+    ou: "The_Party"
+    password: "ShadowMonster1!"
+    description: "Chain L5. AS-REP roastable. Reads HawkinsGMSA$."
+    flags: [asreproast, gmsa_reader]
+  - samaccountname: svc.dustin
+    name: "Dustin Service"
+    ou: "Service_Accounts"
+    password: "ilovedustin!!"
+    spn: "HTTP/cerebro.hawkins.mad"
+    description: "Kerberoastable. GMSA can ForceChangePassword this; has GenericAll on steve.harrington."
+    flags: [kerberoast]
+    aliases: [svc_dustin]
+  - samaccountname: steve.harrington
+    name: "Steve Harrington"
+    ou: "The_Party"
+    password: "number1babysitter"
+    description: "Chain L9. GenericAll from svc.dustin; AddMember on Linux Users."
+  - samaccountname: karen.wheeler
+    name: "Karen Wheeler"
+    ou: "The_Party"
+    password: "Ilovewine1"
+    description: "Leaves RDP session on VECNA-DC01 (tscon hijack). ForceChangePassword on eleven. MSSQL impersonation target."
+  - samaccountname: eleven
+    name: "Eleven (011)"
+    ou: "The_Party"
+    password: "ElevenHasSuperPower!"
+    description: "Tombstoned/restore target. Holds GenericWrite on vecna (Shadow Creds)."
+
+  # ---- MSSQL / Linux service accounts ----
+  - samaccountname: svc.mssql
+    name: "MSSQL Service"
+    ou: "Service_Accounts"
+    password: "SQLisFunn?"
+    spn: "MSSQLSvc/ARCADE-PC01.HAWKINS.MAD:1433"
+    description: "Runs MSSQL on ARCADE-PC01. Kerberoastable. Can impersonate karen.wheeler in SQL."
+    flags: [kerberoast]
+  - samaccountname: linux.admin
+    name: "Linux Admin"
+    ou: "Service_Accounts"
+    password: "WorldTurnUpsideDown!"
+    groups: ["Linux Users"]
+    description: "SSH to DND-SERVER via Kerberos."
+  - samaccountname: svc.doe
+    name: "Service Doe"
+    ou: "Service_Accounts"
+    password: "Energy1"
+    description: "Spare service account."
+
+  # ---- population / password-spray & flavour accounts ----
+  - { samaccountname: billy.hargrove,   name: "Billy Hargrove",    ou: "The_Party", password: "TheFlayed@070485",  description: "Flayed. Manages defensive GPOs (blue-team persona)." }
+  - { samaccountname: hopper.chief,     name: "Jim Hopper",        ou: "Hawkins_PD", password: "MasterChief",        groups: ["Hawkins Police"] }
+  - { samaccountname: officer.powell,   name: "Officer Powell",    ou: "Hawkins_PD", password: "HawkinsPD@1983!",    groups: ["Hawkins Police"] }
+  - { samaccountname: mike.wheeler,     name: "Mike Wheeler",      ou: "The_Party", password: "FriendsForever!" }
+  - { samaccountname: dustin.henderson, name: "Dustin Henderson",  ou: "The_Party", password: "suzie1985", description: "GPO-abuse delegate (Arcade-Operations: Edit settings).", aliases: [dustin.handerson] }
+  - { samaccountname: lucas.sinclair,   name: "Lucas Sinclair",    ou: "The_Party", password: "ilovemaxine" }
+  - { samaccountname: debbie.miller,    name: "Debbie Miller",     ou: "The_Party", password: "Millers123" }

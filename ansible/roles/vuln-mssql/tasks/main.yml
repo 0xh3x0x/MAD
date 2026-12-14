@@ -1,0 +1,51 @@
+---
+# =====================================================================
+# vuln-mssql — ARCADE-PC01. SQL Server Express + the classic MSSQL attack
+# surface. Split for manageability:
+#   install.yml   — SQL Express + SqlServer module (idempotent)
+#   configure.yml — xp_cmdshell, impersonation (EXECUTE AS), xp_dirtree
+# =====================================================================
+- name: Load vuln matrix
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Select MSSQL vuln for this host
+  set_fact:
+    mssql_vuln: >-
+      {{ (vulnsdata.vulns
+          | selectattr('role', 'equalto', 'vuln-mssql')
+          | selectattr('host', 'equalto', inventory_hostname)
+          | selectattr('enabled') | list | first) | default({}) }}
+
+- name: Ensure the MAD working directory exists
+  ansible.windows.win_file:
+    path: C:\MAD
+    state: directory
+
+- name: Check for an existing SQL instance
+  ansible.windows.win_service_info:
+    name: "MSSQL$SQLEXPRESS"
+  register: sql_svc
+  failed_when: false
+
+- name: Install SQL Server Express
+  include_tasks: install.yml
+
+- name: Re-check for the SQL instance after install
+  ansible.windows.win_service_info:
+    name: "MSSQL$SQLEXPRESS"
+  register: sql_svc2
+  failed_when: false
+
+- name: Configure the MSSQL attack surface
+  include_tasks: configure.yml
+  when: sql_svc2.exists | default(false)
+
+- name: Note if SQL Express is not present (surface skipped)
+  ansible.builtin.debug:
+    msg: >-
+      SQL Express is not installed on {{ inventory_hostname }} (the Chocolatey
+      install needs internet and a few minutes). The MSSQL attack surface was
+      skipped; re-run option 14 once the guest can reach the internet.
+  when: not (sql_svc2.exists | default(false))

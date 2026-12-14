@@ -1,0 +1,73 @@
+# =====================================================================
+# MAD — VirtualBox provider (vanilla boxes only; NO vulns baked in).
+# All AD content is provisioned afterwards by Ansible (see ../../ansible).
+#
+#   cd providers/virtualbox && vagrant up
+#   # then from repo root:  python mad.py  ->  runs ansible provisioning
+# =====================================================================
+require 'yaml'
+
+REPO_ROOT = File.expand_path("../..", __dir__)
+config_yml   = YAML.load_file(File.join(REPO_ROOT, "config.yml"))
+machines_yml = YAML.load_file(File.join(REPO_ROOT, "data", "machines.yml"))
+
+WINDOWS_BOX = config_yml.fetch("windows_box", "gusztavvargadr/windows-server-2019-standard")
+LINUX_BOX   = config_yml.fetch("linux_box",   "gusztavvargadr/ubuntu-2204-lts")
+GUI         = config_yml.fetch("vm_gui", false)   # true = watch the VM window boot
+
+def enabled?(config_yml, component)
+  config_yml.fetch(component, false)
+end
+
+Vagrant.configure("2") do |config|
+  # Windows Server first-boot is slow — much slower when VirtualBox runs under
+  # Hyper-V (which WSL2 enables). Be very patient before giving up.
+  config.vm.boot_timeout = 1800
+
+  machines_yml["machines"].each do |m|
+    next unless enabled?(config_yml, m["component"])
+
+    config.vm.define "MAD-#{m['name']}" do |node|
+      is_windows = (m["os"] == "windows")
+      node.vm.box      = is_windows ? WINDOWS_BOX : LINUX_BOX
+      node.vm.hostname = m["name"] unless is_windows
+
+      # Disable the default /vagrant synced folder. We never use it
+      # (provisioner scripts are inline, Ansible runs over WinRM), so there
+      # is no reason to mount it and nothing depends on it.
+      node.vm.synced_folder ".", "/vagrant", disabled: true  # Windows renamed by Ansible
+
+      # ---- communicator ----
+      if is_windows
+        node.vm.communicator   = "winrm"
+        node.winrm.username     = "vagrant"
+        node.winrm.password     = "vagrant"
+        node.winrm.retry_limit  = 180   # ~30 min: survive slow Hyper-V-backed boots
+        node.winrm.retry_delay  = 10
+        # NOTE: no explicit WinRM forwarded_port — the base box already forwards
+        # it, and a static host:0 is rejected by Vagrant ("Ports to forward must
+        # be 1 to 65535"). WinRM also reaches the box on its host-only IP.
+      else
+        node.vm.communicator = "ssh"
+        # Vagrant inserts a fresh random keypair per box — no committed id_rsa.
+      end
+
+      # ---- static lab network ----
+      node.vm.network "private_network",
+                      ip: m["ip"],
+                      netmask: machines_yml["network"]["netmask"]
+
+      # ---- provider sizing ----
+      node.vm.provider "virtualbox" do |vb|
+        vb.name   = "MAD-#{m['name']}"
+        vb.memory = m["memory"]
+        vb.cpus   = m["cpus"]
+        vb.gui    = GUI            # set vm_gui: true in config.yml to watch boot
+        vb.customize ["modifyvm", :id, "--nested-hw-virt", "off"]
+        vb.customize ["modifyvm", :id, "--audio-driver", "none"]
+        vb.customize ["modifyvm", :id, "--graphicscontroller", "vmsvga"]
+        vb.customize ["modifyvm", :id, "--vram", "16"]
+      end
+    end
+  end
+end

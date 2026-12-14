@@ -1,0 +1,72 @@
+# =====================================================================
+# MAD — ADCS vulnerable templates (names match the Notion build).
+#   Starcourt-User-ESC1        (ESC1, cloned from User)
+#   Starcourt-ESC2             (ESC2, cloned from Code Signing)
+#   Starcourt-Enrollment-Agent (ESC3, cloned from Code Signing)
+# Rendered by Ansible (vuln-adcs). ADSI clone + publish + enroll ACL.
+# =====================================================================
+$ErrorActionPreference = 'Stop'
+Import-Module ActiveDirectory
+
+$ConfigNC  = (Get-ADRootDSE).configurationNamingContext
+$TemplCN   = "CN=Certificate Templates,CN=Public Key Services,CN=Services,$ConfigNC"
+$ENROLL    = [GUID]"0e10c968-78fb-11d2-90d4-00c04f79dc55"   # Certificate-Enrollment
+
+function Grant-Enroll($dn, $principals){
+  $adsi = [ADSI]"LDAP://$dn"
+  foreach($p in $principals){
+    try {
+      $sid = (New-Object System.Security.Principal.NTAccount($p)).Translate([System.Security.Principal.SecurityIdentifier])
+      $adsi.ObjectSecurity.AddAccessRule((New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'GenericRead','Allow')))
+      $adsi.ObjectSecurity.AddAccessRule((New-Object DirectoryServices.ActiveDirectoryAccessRule($sid,'ExtendedRight','Allow',$ENROLL)))
+    } catch { Write-Host "  ! could not grant enroll to $p : $_" }
+  }
+  $adsi.CommitChanges()
+}
+
+function New-VulnTemplate($Name,$Display,$BaseCN,$EKUs,$NameFlag,$Enrollees){
+  $dn = "CN=$Name,$TemplCN"
+  if ([ADSI]::Exists("LDAP://$dn")) { Write-Host "[=] $Name exists"; return }
+  $src = Get-ADObject -SearchBase $TemplCN -Filter "cn -eq '$BaseCN'" -Properties *
+  if(-not $src){ Write-Host "[!] base template '$BaseCN' not found"; return }
+  New-ADObject -Type pKICertificateTemplate -Name $Name -Path $TemplCN -OtherAttributes @{
+    'displayName'                          = $Display
+    'flags'                                = 0x2
+    'revision'                             = 100
+    'msPKI-Cert-Template-OID'              = $src.'msPKI-Cert-Template-OID'
+    'msPKI-Certificate-Name-Flag'          = $NameFlag
+    'msPKI-Enrollment-Flag'                = 0       # no manager approval
+    'msPKI-RA-Signature'                   = 0
+    'msPKI-Minimal-Key-Size'               = 2048
+    'pKIExpirationPeriod'                  = $src.pKIExpirationPeriod
+    'pKIOverlapPeriod'                     = $src.pKIOverlapPeriod
+    'pKIExtendedKeyUsage'                  = $EKUs
+    'msPKI-Certificate-Application-Policy' = $EKUs
+  } | Out-Null
+  Grant-Enroll $dn $Enrollees
+  Write-Host "[+] created $Name"
+}
+
+# ENROLLEE_SUPPLIES_SUBJECT = 0x1 ; build-from-AD = 0x0
+{% if esc_enable_1 %}
+New-VulnTemplate 'Starcourt-User-ESC1' 'Starcourt-User-ESC1' 'User' `
+  @('1.3.6.1.5.5.7.3.2') 0x1 @('STARCOURT\Domain Users','STARCOURT\IT-Support'{% if 'bridge' in (vulnsdata.vulns | selectattr('id','equalto','STAR-ESC1') | map(attribute='params') | first) %},'HAWKINS\Domain Admins'{% endif %})
+{% endif %}
+
+{% if esc_enable_2 %}
+New-VulnTemplate 'Starcourt-ESC2' 'Starcourt-ESC2' 'Code Signing' `
+  @('2.5.29.37.0') 0x0 @('STARCOURT\grigori')          # Any Purpose EKU
+{% endif %}
+
+{% if esc_enable_3 %}
+New-VulnTemplate 'Starcourt-Enrollment-Agent' 'Starcourt-Enrollment-Agent' 'Code Signing' `
+  @('1.3.6.1.4.1.311.20.2.1') 0x0 @('STARCOURT\Domain Users')   # Certificate Request Agent
+{% endif %}
+
+foreach ($t in @(
+  {% if esc_enable_1 %}'Starcourt-User-ESC1',{% endif %}
+  {% if esc_enable_2 %}'Starcourt-ESC2',{% endif %}
+  {% if esc_enable_3 %}'Starcourt-Enrollment-Agent'{% endif %})) {
+  if ($t) { certutil -SetCATemplates +$t 2>$null | Out-Null; Write-Host "[+] published $t" }
+}
+Write-Host "[*] ESC templates done."

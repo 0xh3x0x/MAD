@@ -1,0 +1,14 @@
+---
+# asreproast.yml — AS-REP roasting surface.
+# Sets DONT_REQ_PREAUTH on flagged accounts so their AS-REP can be requested
+# and cracked offline. (The 'pre-auth' description tag is stamped in ad-objects
+# from each user's flags; re-asserting here keeps the role runnable alone.)
+- name: Enforce AS-REP roastable accounts (DONT_REQ_PREAUTH on flagged users)
+  ansible.windows.win_powershell:
+    script: |
+      Get-ADUser -LDAPFilter '(servicePrincipalName=*)' | Out-Null
+      Get-ADUser -Filter 'Description -like "*pre-auth*"' | ForEach-Object {
+        Set-ADAccountControl -Identity $_ -DoesNotRequirePreAuth $true
+      }
+      $Ansible.Changed = $true
+  when: krb_vulns | selectattr('params.mode','equalto','asreproast') | list | length > 0

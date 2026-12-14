@@ -1,0 +1,18 @@
+---
+# STARCOURT.MAD — separate forest, reached via a cross-forest ("Interdimensional") trust
+domain_fqdn: "STARCOURT.MAD"
+domain_netbios: "STARCOURT"
+domain_role: root
+forest_mode: "WinThreshold"
+domain_mode: "WinThreshold"
+upn_suffix: "STARCOURT.MAD"
+
+# Cross-forest trust with HAWKINS.MAD. Bidirectional + TGTDelegation/quarantine
+# tweaks are what open the trust-abuse + ADCS-cross-forest paths.
+trust_with: "HAWKINS.MAD"
+trust_direction: "Bidirectional"
+# trust_target_dc_ip is derived from machines.yml by gen_inventory.py (all.vars)
+# Disabling SID-filter quarantine on this forest trust is the deliberate misconfig.
+disable_sid_filtering: true
+
+objects_data_file: users_starcourt.yml

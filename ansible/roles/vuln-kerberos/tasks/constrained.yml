@@ -1,0 +1,15 @@
+---
+# constrained.yml — constrained delegation (with protocol transition).
+# Sets msDS-AllowedToDelegateTo on the principal and TRUSTED_TO_AUTH_FOR_
+# DELEGATION so it can S4U2Self+S4U2Proxy to the named SPN.
+- name: Configure CONSTRAINED delegation (msDS-AllowedToDelegateTo)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      Set-ADUser -Identity '{{ item.params.principal }}' `
+        -Add @{ 'msDS-AllowedToDelegateTo' = @('{{ item.params.delegate_to }}') }
+      # Also set TRUSTED_TO_AUTH_FOR_DELEGATION for protocol transition (S4U2Self)
+      Get-ADUser '{{ item.params.principal }}' | Set-ADAccountControl -TrustedToAuthForDelegation $true
+      $Ansible.Changed = $true
+  loop: "{{ krb_vulns | selectattr('params.mode','equalto','constrained') | list }}"
+  loop_control: { label: "{{ item.id }}: {{ item.params.principal }} -> {{ item.params.delegate_to | default('') }}" }

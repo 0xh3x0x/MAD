@@ -1,0 +1,43 @@
+---
+# =====================================================================
+# vuln-adcs — STARCOURT-DC03. Enterprise CA + the configured ESC set.
+# One task file per misconfig for manageability:
+#   ca_install.yml — role services, Enterprise Root CA, Web Enrollment, PSPKI
+#   esc1_2_3.yml   — vulnerable templates (ESC1/2/3) via esc_templates.ps1.j2
+#   esc5.yml       — vulnerable CA ACL (Manage CA / Manage Certificates)
+#   certifried.yml — CVE-2022-26923 (MachineAccountQuota > 0)
+#   esc6.yml       — EDITF_ATTRIBUTESUBJECTALTNAME2         (opt-in)
+#   esc10.yml      — weak certificate mapping               (opt-in)
+#   esc14.yml      — weak altSecurityIdentities mapping     (opt-in)
+# Toggle each with esc_enable_* (see role defaults).
+# =====================================================================
+- name: Load vuln matrix (for per-ESC params)
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Ensure the MAD working directory exists
+  ansible.windows.win_file:
+    path: C:\MAD
+    state: directory
+
+- name: Enterprise CA + Web Enrollment (ESC8) + PSPKI
+  include_tasks: ca_install.yml
+
+- name: Vulnerable templates (ESC1 / ESC2 / ESC3)
+  include_tasks: esc1_2_3.yml
+
+- name: ESC5 — vulnerable CA access control
+  include_tasks: esc5.yml
+
+- name: Certifried (CVE-2022-26923)
+  include_tasks: certifried.yml
+
+- name: ESC6 — EDITF_ATTRIBUTESUBJECTALTNAME2
+  include_tasks: esc6.yml
+
+- name: ESC10 — weak certificate mapping
+  include_tasks: esc10.yml
+
+- name: ESC14 — weak altSecurityIdentities mapping
+  include_tasks: esc14.yml

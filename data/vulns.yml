@@ -1,0 +1,88 @@
+---
+# =====================================================================
+# MAD vulnerability matrix — RECONCILED against the Notion build docs
+# (Credentials, Vulnerabilities, Final MindMAP, ADCS pages, ALT paths).
+#
+# enabled:true  = configured in the real lab, implemented by a role.
+# enabled:false = documented/planned in Notion but NOT yet built ("ADVANCED"
+#                 or stub pages). Left here as the backlog.
+# right (vuln-acl): GenericAll | GenericWrite | WriteDacl | WriteOwner |
+#                   WriteMembers | AddMember | ForceChangePassword | Shadow
+# =====================================================================
+
+vulns:
+  # ==================================================================
+  # HAWKINS.MAD — the ACL domino chain (Final MindMAP, Segment A/B/D)
+  # holly -> Hellfire -> max -> Arcade_Users -> will -> GMSA -> svc.dustin
+  #       -> steve -> Linux Users ;  karen -> eleven -> vecna (ShadowCred)
+  # ==================================================================
+  - { id: HWK-ACL-01, name: "holly.wheeler WriteMembers -> Hellfire Club", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{hellfire_members}", params: { principal: holly.wheeler, target: "Hellfire Club", target_type: group, right: WriteMembers } }
+  - { id: HWK-ACL-02, name: "Hellfire Club GenericWrite -> max.mayfield", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{generic_write_max}", params: { principal: "Hellfire Club", target: max.mayfield, target_type: user, right: GenericWrite } }
+  - { id: HWK-ACL-03, name: "max.mayfield WriteDacl -> Arcade_Users", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{writedacl_arcade}", params: { principal: max.mayfield, target: "Arcade_Users", target_type: group, right: WriteDacl } }
+  - { id: HWK-ACL-04, name: "Arcade_Users WriteOwner -> will.byers", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{writeowner_will}", params: { principal: "Arcade_Users", target: will.byers, target_type: user, right: WriteOwner } }
+  - { id: HWK-GMSA-01, name: "will.byers ReadGMSA HawkinsGMSA$", host: MAD-VECNA-DC01, role: vuln-acl, technique: "T1649 / gMSA read", enabled: true, difficulty: hard, flag: "MAD{read_the_gmsa}", params: { gmsa: HawkinsGMSA, retriever: will.byers } }
+  - { id: HWK-ACL-05, name: "HawkinsGMSA$ ForceChangePassword -> svc.dustin", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: hard, flag: "MAD{force_reset_dustin}", params: { principal: "HawkinsGMSA$", target: svc.dustin, target_type: user, right: ForceChangePassword } }
+  - { id: HWK-ACL-06, name: "svc.dustin GenericAll -> steve.harrington", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{genericall_steve}", params: { principal: svc.dustin, target: steve.harrington, target_type: user, right: GenericAll } }
+  - { id: HWK-ACL-07, name: "steve.harrington AddMember -> Linux Users", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: realistic, flag: "MAD{into_the_linux_group}", params: { principal: steve.harrington, target: "Linux Users", target_type: group, right: AddMember } }
+  - { id: HWK-ACL-08, name: "karen.wheeler ForceChangePassword -> eleven", host: MAD-VECNA-DC01, role: vuln-acl, technique: "ACL abuse", enabled: true, difficulty: hard, flag: "MAD{reset_eleven}", params: { principal: karen.wheeler, target: eleven, target_type: user, right: ForceChangePassword } }
+  - { id: HWK-ACL-09, name: "eleven GenericWrite -> vecna (Shadow Credentials)", host: MAD-VECNA-DC01, role: vuln-acl, technique: "T1556 / msDS-KeyCredentialLink", enabled: true, difficulty: hard, flag: "MAD{shadow_cred_vecna}", params: { principal: eleven, target: vecna, target_type: user, right: GenericWrite } }
+
+  # ---- gMSA constrained delegation to LDAP on the root DC ----
+  - { id: HWK-KCD-01, name: "HawkinsGMSA$ constrained delegation -> ldap/vecna-dc01", host: MAD-VECNA-DC01, role: vuln-kerberos, technique: "T1558 / KCD", enabled: true, difficulty: hard, flag: "MAD{s4u_to_ldap}", params: { mode: constrained, principal: "HawkinsGMSA$", delegate_to: "ldap/vecna-dc01.hawkins.mad" } }
+
+  # ---- Kerberos roasting ----
+  - { id: HWK-KRB-01, name: "Kerberoasting (svc.dustin, svc.mssql)", host: MAD-VECNA-DC01, role: vuln-kerberos, technique: "T1558.003", enabled: true, difficulty: realistic, flag: "MAD{spn_cracked}", params: { mode: kerberoast } }
+  - { id: HWK-KRB-02, name: "AS-REP Roasting (will.byers)", host: MAD-VECNA-DC01, role: vuln-kerberos, technique: "T1558.004", enabled: true, difficulty: realistic, flag: "MAD{no_preauth}", params: { mode: asreproast } }
+
+  # ---- ARCADE-PC01: MSSQL ----
+  - { id: HWK-MSSQL-01, name: "MSSQL impersonation (svc.mssql -> karen.wheeler) + xp_dirtree coercion", host: MAD-ARCADE-PC01, role: vuln-mssql, technique: "T1505 / NTLM coercion", enabled: true, difficulty: realistic, flag: "MAD{xp_dirtree_hash}", params: { service_account: "HAWKINS\\svc.mssql", impersonate: "HAWKINS\\karen.wheeler", xp_cmdshell: true } }
+
+  # ---- VECNA-DC01: RDP session hijack (tscon) ----
+  - { id: HWK-HOST-01, name: "karen.wheeler RDP session on the DC (tscon hijack)", host: MAD-VECNA-DC01, role: vuln-host, technique: "T1563.002 / session hijack", enabled: true, difficulty: hard, flag: "MAD{tscon_the_dc}", params: { cached_session_user: karen.wheeler, wdigest: true } }
+
+  # ---- GPO abuse: dustin edits Arcade-Operations -> SYSTEM on ARCADE ----
+  - { id: HWK-GPO-01, name: "GPO abuse (Arcade-Operations immediate task, dustin Edit settings)", host: MAD-VECNA-DC01, role: vuln-host, technique: "T1484.001", enabled: false, difficulty: hard, flag: "MAD{gpo_immediate_task}", params: { gpo: "Arcade-Operations", editor: dustin.henderson, target_ou: "Arcade_Computers" }, note: "Planned via role vuln-gpo (not yet implemented)." }
+
+  # ---- DND-SERVER: Linux Kerberos keytab ----
+  - { id: HWK-LNX-01, name: "DND-SERVER Kerberos keytab leak (svc.mssql.keytab)", host: MAD-DND-SERVER, role: linux-kerberos, technique: "T1558 / keytab", enabled: true, difficulty: realistic, flag: "MAD{keytab_leak}", params: { keytab_principal: "svc.mssql", allow_group: "linux users", local_root: "server_admin" } }
+
+  # ==================================================================
+  # LAB.HAWKINS.MAD — child domain
+  # ==================================================================
+  - { id: LAB-DELEG-01, name: "Unconstrained delegation on LAB-SYSTEM01 (child only)", host: MAD-LAB-SYSTEM01, role: vuln-kerberos, technique: "T1558 / unconstrained", enabled: true, difficulty: hard, flag: "MAD{unconstrained_child}", params: { mode: unconstrained, computer: "LAB-SYSTEM01" } }
+  - { id: LAB-WEB-01, name: "IIS/PHP app: file upload + RFI NTLM coercion", host: MAD-LAB-SYSTEM01, role: vuln-host, technique: "T1190 / T1187", enabled: true, difficulty: realistic, flag: "MAD{rfi_coerce}", params: { deploy_webapp: true, app_pool_identity: "LAB\\svc.web", rfi: true, upload: true } }
+  - { id: LAB-PRIV-01, name: "SeEnableDelegationPrivilege for svc.web on LAB-SYSTEM01", host: MAD-LAB-SYSTEM01, role: vuln-privs, technique: "T1078 / delegation", enabled: true, difficulty: hard, flag: "MAD{enable_delegation}", params: { privilege: SeEnableDelegationPrivilege, principal: svc.web } }
+  - { id: LAB-ACL-01, name: "svc.web WriteProperty msDS-AllowedToDelegateTo on BRENNER-DC02$", host: MAD-BRENNER-DC02, role: vuln-acl, technique: "T1134.005 / KCD write", enabled: true, difficulty: hard, flag: "MAD{kcd_write_dc}", params: { principal: svc.web, target: "BRENNER-DC02$", target_type: computer, right: WriteAllowedToDelegateTo } }
+  - { id: LAB-PRIV-02, name: "SeImpersonatePrivilege for svc.mgmt on BYERS-PC01 (Potato)", host: MAD-BYERS-PC01, role: vuln-privs, technique: "T1134.001", enabled: true, difficulty: realistic, flag: "MAD{potato_pop}", params: { privilege: SeImpersonatePrivilege, principal: svc.mgmt } }
+  - { id: LAB-HOST-01, name: "LLMNR victim (copy \\\\ProjectZ\\SecretFiles) + autologon dr.ellis + WDigest", host: MAD-BYERS-PC01, role: vuln-host, technique: "T1557.001 / T1003.001", enabled: true, difficulty: realistic, flag: "MAD{responder_catch}", params: { llmnr_victim: true, llmnr_unc: "\\\\ProjectZ\\SecretFiles", autologon_user: dr.ellis, wdigest: true } }
+  - { id: LAB-HOST-02, name: "SMB signing disabled on LAB-SYSTEM01 (relay target)", host: MAD-LAB-SYSTEM01, role: vuln-host, technique: "T1557 / SMB relay", enabled: true, difficulty: realistic, flag: "MAD{relay_me}", params: { disable_smb_signing: true } }
+
+  # ==================================================================
+  # STARCOURT.MAD — ADCS (configured set: ESC1/2/3/5/8 + Certifried)
+  # ==================================================================
+  - { id: STAR-ESC1, name: "ESC1 — Starcourt-User-ESC1 (enrollee supplies subject + ClientAuth)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "ESC1", enabled: true, difficulty: realistic, flag: "MAD{esc1_any_subject}", params: { esc: 1, template: "Starcourt-User-ESC1", base: User, enrollees: ["Domain Users", "IT-Support"], bridge: "HAWKINS\\Domain Admins" } }
+  - { id: STAR-ESC2, name: "ESC2 — Starcourt-ESC2 (Code Signing dup, enrollment agent)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "ESC2", enabled: true, difficulty: realistic, flag: "MAD{esc2_agent}", params: { esc: 2, template: "Starcourt-ESC2", base: "Code Signing", enrollees: ["grigori"] } }
+  - { id: STAR-ESC3, name: "ESC3 — Starcourt-Enrollment-Agent (Cert Request Agent EKU)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "ESC3", enabled: true, difficulty: hard, flag: "MAD{esc3_on_behalf}", params: { esc: 3, template: "Starcourt-Enrollment-Agent", base: "Code Signing", enrollees: ["Domain Users"] } }
+  - { id: STAR-ESC5, name: "ESC5 — CA object ACL (HAWKINS\\Administrator: Issue&Manage + Manage CA)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "ESC5", enabled: true, difficulty: hard, flag: "MAD{esc5_ca_acl}", params: { esc: 5, grant_principal: "HAWKINS\\Administrator", ca: "STARCOURT-DC-CA" } }
+  - { id: STAR-ESC8, name: "ESC8 — HTTP web enrollment (NTLM relay to CA)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "ESC8", enabled: true, difficulty: hard, flag: "MAD{esc8_relay}", params: { esc: 8, web_enrollment: true } }
+  - { id: STAR-CERTIFRIED, name: "Certifried (CVE-2022-26923)", host: MAD-STARCOURT-DC03, role: vuln-adcs, technique: "CVE-2022-26923", enabled: true, difficulty: hard, flag: "MAD{certifried_26923}", params: { esc: certifried, machine_account_quota: 10 } }
+
+  # ---- planned ADCS (Notion stubs / "ADVANCED") ----
+  - { id: STAR-ESC10, name: "ESC10 — weak cert mapping", host: MAD-STARCOURT-DC03, role: vuln-adcs, enabled: false, params: { esc: 10 }, note: "Notion stub (link only)." }
+  - { id: STAR-ESC14, name: "ESC14 — altSecurityIdentities write", host: MAD-STARCOURT-DC03, role: vuln-adcs, enabled: false, params: { esc: 14 }, note: "Notion stub (link only)." }
+  - { id: STAR-ESC6, name: "ESC6 — EDITF_ATTRIBUTESUBJECTALTNAME2", host: MAD-STARCOURT-DC03, role: vuln-adcs, enabled: false, params: { esc: 6 }, note: "Notion 'ADVANCED' — not built." }
+
+  # ==================================================================
+  # Trusts + coercion
+  # ==================================================================
+  - { id: TRUST-01, name: "Parent/child trust HAWKINS<->LAB (two-way) + SIDHistory", host: MAD-VECNA-DC01, role: ad-forest, technique: "T1134.005", enabled: true, difficulty: hard, flag: "MAD{pierce_the_veil}", params: { trust_type: parent_child } }
+  - { id: TRUST-02, name: "Forest trust HAWKINS<->STARCOURT (forest-wide auth, selective auth OFF)", host: MAD-STARCOURT-DC03, role: ad-forest, technique: "T1482", enabled: true, difficulty: hard, flag: "MAD{interdimensional}", params: { trust_type: forest } }
+  - { id: COERCE-01, name: "PrinterBug (Spooler) + PetitPotam (MS-EFSRPC) enabled", host: MAD-VECNA-DC01, role: vuln-host, technique: "T1187 / coercion", enabled: true, difficulty: realistic, flag: "MAD{coerce_the_dc}", params: { enable_spooler: true, petitpotam: true } }
+
+  # ==================================================================
+  # Backlog — documented in Notion's Vulnerabilities page, not yet built
+  # ==================================================================
+  - { id: BL-WSUS,    name: "WSUS over HTTP, no signing", host: MAD-ARCADE-PC01, role: vuln-host, enabled: false, params: {}, note: "Vuln page + MindMAP finale." }
+  - { id: BL-LAPS,    name: "Unsecured LAPS (readable by low-priv)", host: MAD-BRENNER-DC02, role: vuln-acl, enabled: false, params: {}, note: "Vuln page." }
+  - { id: BL-ZEROLOG, name: "Zerologon (CVE-2020-1472)", host: MAD-VECNA-DC01, role: vuln-host, enabled: false, params: {}, note: "Vuln page — needs unpatched DC; optional." }
+  - { id: BL-DEFEXCL, name: "Defender path exclusions (entry foothold)", host: MAD-BYERS-PC01, role: vuln-host, enabled: false, params: {}, note: "MindMAP 'Bypass the Guard'." }

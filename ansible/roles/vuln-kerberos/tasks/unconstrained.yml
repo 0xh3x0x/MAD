@@ -1,0 +1,12 @@
+---
+# unconstrained.yml — unconstrained Kerberos delegation.
+# Flags target computers TrustedForDelegation so any service ticket presented
+# to them caches a forwardable TGT (classic printer-bug / coerce -> DC TGT).
+- name: Enable UNCONSTRAINED delegation on target computers
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      Set-ADComputer -Identity '{{ item.params.computer }}' -TrustedForDelegation $true
+      $Ansible.Changed = $true
+  loop: "{{ krb_vulns | selectattr('params.mode','equalto','unconstrained') | list }}"
+  loop_control: { label: "{{ item.id }}: {{ item.params.computer }}" }

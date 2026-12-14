@@ -1,0 +1,9 @@
+---
+# esc6.yml — EDITF_ATTRIBUTESUBJECTALTNAME2 on the CA (SAN from any request).
+# Notion backlog item; opt-in via esc_enable_6.
+- name: ESC6 — EDITF_ATTRIBUTESUBJECTALTNAME2
+  ansible.windows.win_shell: |
+    certutil -setreg policy\EditFlags +EDITF_ATTRIBUTESUBJECTALTNAME2
+    Restart-Service certsvc
+  when: esc_enable_6 | bool
+  ignore_errors: true

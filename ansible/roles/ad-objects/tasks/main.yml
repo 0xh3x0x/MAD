@@ -1,0 +1,146 @@
+---
+# =====================================================================
+# ad-objects — data-driven OUs / users / groups / gMSAs for one domain.
+# Reads data/<objects_data_file>. Runs on the domain's DC (root_dc/child_dc).
+#
+# Order matters:
+#   1. relax the domain password policy (lab passwords are deliberately weak)
+#   2. OUs  ->  3. users  ->  4. groups (empty)  ->  5. group members
+#   6. user -> group memberships  ->  7. SPNs  ->  8. gMSAs  ->  9. UAC flags
+# Every AD call targets THIS DC (ad_server) instead of relying on DC-locator
+# DNS discovery, which can lag right after promotion.
+# =====================================================================
+
+- name: Load this domain's object data
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/{{ objects_data_file }}"
+    name: objdata
+
+- name: Compute the domain DN and the DC to talk to
+  set_fact:
+    domain_dn: "DC={{ domain_fqdn.split('.') | join(',DC=') }}"
+    ad_server: localhost
+
+# Lab passwords are intentionally weak (some equal the username, some are
+# short). The default domain policy rejects those (complexity also forbids a
+# password containing the account name), so relax it first. This is itself a
+# documented misconfiguration of the lab.
+- name: Relax the default domain password policy (lab)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      Set-ADDefaultDomainPasswordPolicy -Identity '{{ domain_fqdn }}' -Server localhost `
+        -ComplexityEnabled $false -MinPasswordLength 1 -PasswordHistoryCount 0 `
+        -MinPasswordAge '0.00:00:00' -MaxPasswordAge '0.00:00:00'
+      $Ansible.Changed = $true
+
+- name: Create OUs
+  microsoft.ad.ou:
+    name: "{{ item }}"
+    path: "{{ domain_dn }}"
+    domain_server: "{{ ad_server }}"
+    state: present
+  loop: "{{ objdata.ous | default([]) }}"
+
+- name: Create users
+  microsoft.ad.user:
+    name: "{{ item.samaccountname }}"
+    sam_account_name: "{{ item.samaccountname }}"
+    upn: "{{ item.samaccountname }}@{{ domain_fqdn }}"
+    description: "{{ item.description | default('') }}"
+    password: "{{ item.password }}"
+    update_password: on_create
+    path: "OU={{ item.ou }},{{ domain_dn }}"
+    password_never_expires: true
+    enabled: true
+    domain_server: "{{ ad_server }}"
+    attributes:
+      set:
+        displayName: "{{ item.name | default(item.samaccountname) }}"
+    state: present
+  loop: "{{ objdata.users | default([]) }}"
+  loop_control: { label: "{{ item.samaccountname }}" }
+  no_log: true   # keeps lab passwords out of the console log
+
+# Groups are created EMPTY first, so that member lists and user memberships
+# can reference any group regardless of the order in the YAML.
+# Later steps find existing objects by account name (identity:) rather than by
+# name, because a name-only lookup searches the default Users container, misses
+# objects that live in an OU, and then tries to create them again.
+- name: Create groups
+  microsoft.ad.group:
+    name: "{{ item.name }}"
+    scope: "{{ item.scope | default('global') }}"
+    path: "OU={{ item.ou }},{{ domain_dn }}"
+    description: "{{ item.description | default('') }}"
+    domain_server: "{{ ad_server }}"
+    state: present
+  loop: "{{ objdata.groups | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+
+- name: Set group members
+  microsoft.ad.group:
+    identity: "{{ item.name }}"
+    members:
+      add: "{{ item.members }}"
+    domain_server: "{{ ad_server }}"
+    state: present
+  loop: "{{ objdata.groups | default([]) | selectattr('members', 'defined') | list }}"
+  loop_control: { label: "{{ item.name }}" }
+  when: item.members | length > 0
+
+- name: Add users to their groups
+  microsoft.ad.user:
+    identity: "{{ item.samaccountname }}"
+    groups:
+      add: "{{ item.groups }}"
+    domain_server: "{{ ad_server }}"
+    state: present
+  loop: "{{ objdata.users | default([]) | selectattr('groups', 'defined') | list }}"
+  loop_control: { label: "{{ item.samaccountname }}" }
+  when: item.groups | length > 0
+
+- name: Set SPNs (Kerberoasting surface)
+  microsoft.ad.user:
+    identity: "{{ item.samaccountname }}"
+    spn:
+      set:
+        - "{{ item.spn }}"
+    domain_server: "{{ ad_server }}"
+    state: present
+  loop: "{{ objdata.users | default([]) | selectattr('spn', 'defined') | list }}"
+  loop_control: { label: "{{ item.samaccountname }} -> {{ item.spn }}" }
+
+# ---- group Managed Service Accounts (gMSA) ----
+- name: Ensure KDS root key exists (back-dated so it is usable immediately)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      if (-not (Get-KdsRootKey)) {
+        Add-KdsRootKey -EffectiveTime ((Get-Date).AddHours(-10)) | Out-Null
+        $Ansible.Changed = $true
+      } else { $Ansible.Changed = $false }
+  when: objdata.gmsas | default([]) | length > 0
+
+- name: Create gMSAs
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $name = '{{ item.name }}'
+      $retrievers = '{{ item.retrievers | join(",") }}'.Split(',')
+      if (-not (Get-ADServiceAccount -Filter "Name -eq '$name'" -Server localhost -ErrorAction SilentlyContinue)) {
+        New-ADServiceAccount -Name $name -DNSHostName '{{ item.dns }}' -Server localhost `
+          -PrincipalsAllowedToRetrieveManagedPassword $retrievers
+        $Ansible.Changed = $true
+      } else { $Ansible.Changed = $false }
+  loop: "{{ objdata.gmsas | default([]) }}"
+  loop_control: { label: "{{ item.name }}" }
+
+# ---- account-control flags the modules don't expose directly ----
+- name: Apply AS-REP roast flag (DONT_REQ_PREAUTH)
+  ansible.windows.win_powershell:
+    script: |
+      Set-ADAccountControl -Identity '{{ item.samaccountname }}' -Server localhost -DoesNotRequirePreAuth $true
+      $Ansible.Changed = $true
+  loop: "{{ objdata.users | default([]) | selectattr('flags', 'defined') | selectattr('flags', 'contains', 'asreproast') | list }}"
+  loop_control: { label: "{{ item.samaccountname }}" }

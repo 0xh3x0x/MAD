@@ -1,0 +1,12 @@
+---
+# esc14.yml — weak explicit altSecurityIdentities mapping on a target user.
+# Opt-in via esc_enable_14.
+- name: ESC14 — weak altSecurityIdentities mapping
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      Set-ADUser -Identity 'security.admin' -Add @{
+        'altSecurityIdentities' = 'X509:<I>DC=MAD,DC=STARCOURT,CN={{ ca_common_name }}<S>CN=attacker' }
+      $Ansible.Changed = $true
+  when: esc_enable_14 | bool
+  ignore_errors: true

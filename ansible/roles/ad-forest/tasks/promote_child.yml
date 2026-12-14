@@ -1,0 +1,298 @@
+---
+# Child domain of the HAWKINS forest (LAB.HAWKINS.MAD under HAWKINS.MAD).
+- name: Ensure this DC can resolve the parent domain first
+  ansible.windows.win_dns_client:
+    adapter_names: "*"
+    dns_servers: "{{ dns_servers }}"
+
+# NOTE: we do NOT configure DNS forwarders here (pre-promotion). dcpromo rewrites
+# this box's DNS config during promotion — it points the DNS client at itself and
+# re-initialises the DNS server with the new zones — which wipes anything we set
+# now. The forwarder is therefore applied AFTER promotion instead (see below),
+# where it survives. The DNS *client* order above is still useful: it lets this
+# box reach the parent to CONTACT it during Install-ADDSDomain.
+
+- name: Check whether this host is already a DC for {{ domain_fqdn }}
+  ansible.windows.win_powershell:
+    script: |
+      $d = Get-ADDomain -ErrorAction SilentlyContinue
+      $Ansible.Result  = if ($d -and $d.DNSRoot -eq '{{ domain_fqdn }}') { $true } else { $false }
+      $Ansible.Changed = $false
+  register: is_child_dc
+
+- name: Install child domain {{ domain_netbios }} under {{ parent_domain_fqdn }}
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ADDSDeployment
+      $sec = ConvertTo-SecureString '{{ dsrm_password }}' -AsPlainText -Force
+      $pw  = ConvertTo-SecureString '{{ domain_admin_password }}' -AsPlainText -Force
+      # Enterprise Admin of the parent forest — use the built-in Administrator,
+      # which is guaranteed to be an Enterprise Admin (not reliant on vagrant
+      # having been elevated).
+      $cred = New-Object System.Management.Automation.PSCredential(
+                '{{ parent_domain_netbios | default("HAWKINS") }}\{{ domain_admin_user }}', $pw)
+      Install-ADDSDomain `
+        -NewDomainName '{{ domain_netbios }}' `
+        -ParentDomainName '{{ parent_domain_fqdn }}' `
+        -DomainType ChildDomain `
+        -DomainMode '{{ domain_mode }}' `
+        -SafeModeAdministratorPassword $sec `
+        -Credential $cred `
+        -InstallDns `
+        -CreateDnsDelegation `
+        -Force `
+        -NoRebootOnCompletion
+      # ---- THE critical fix for child DCs ----
+      # dcpromo has just installed the DNS role + the LAB zone and pointed this
+      # box's DNS client at itself. On the FIRST boot the DC must reach the
+      # parent to finish replication; if it can't resolve the parent at that
+      # moment, promotion finalisation fails and NTDS (the AD database) will not
+      # start afterwards — an unrecoverable state no later reboot repairs. So we
+      # set the parent forwarder NOW, in this same elevated session, BEFORE the
+      # reboot, so the DC boots with working upstream DNS from the first second.
+      $parent = '{{ parent_domain_fqdn }}'; $pip = '{{ parent_dc_ip }}'
+      Set-DnsServerForwarder -IPAddress $pip -ErrorAction SilentlyContinue | Out-Null
+      if (-not (Get-DnsServerZone -Name $parent -ErrorAction SilentlyContinue)) {
+        Add-DnsServerConditionalForwarderZone -Name $parent -MasterServers $pip -ErrorAction SilentlyContinue
+      }
+      # Reboot from THIS authenticated session (same reason as promote_root):
+      # after Install-ADDSDomain the local SAM is gone and LAB\vagrant doesn't
+      # exist until the reboot completes, so a fresh connection with either
+      # credential is rejected. Scheduling the reboot here avoids any reconnect.
+      # /t 90: child promotion churns WinRM harder than the root (it replicates
+      # from the parent), so give pywinrm ample time to fetch this task's output
+      # and close the command BEFORE the box starts going down. A short delay here
+      # is what caused "read timed out / failed to cleanup running WinRM command".
+      shutdown /r /t 90 /c "MAD dcpromo child" 2>&1 | Out-Null
+      $Ansible.Changed = $true
+  when: not is_child_dc.result
+  register: promote_child
+  # The scheduled reboot can still drop the connection mid-cleanup; that is
+  # EXPECTED here, not a failure. Don't abort the play — the wait below
+  # reconnects as LAB\Administrator once the box is a DC.
+  ignore_unreachable: true
+
+# After reboot BRENNER is a LAB DC — reconnect as LAB\Administrator (guaranteed
+# Domain Admin of the child domain; the migrated 'vagrant' is only a plain user).
+- name: Switch to the built-in child-domain Administrator
+  set_fact:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+
+- name: Wait for the child DC to come back
+  ansible.builtin.wait_for_connection:
+    delay: 30
+    timeout: 600
+  # Run whenever promotion was attempted — the task may have returned "changed"
+  # OR gone "unreachable" because the reboot started during cleanup. Both cases
+  # mean the box is rebooting into a DC and we must wait for it.
+  when: not is_child_dc.result
+
+# ========================= THE child-DC fix =========================
+# dcpromo reset this box's DNS on promotion (client -> itself; any pre-promotion
+# forwarder wiped), so it can no longer resolve the parent forest's SRV records,
+# initial replication never completes, and ADWS never starts
+# (diag: parent_srv=false, adws=Stopped). We are now reconnected as
+# LAB\Administrator — a guaranteed admin, validated locally on this DC — so we
+# set the forwarder HERE, post-promotion, where it sticks. DNS-server cmdlets
+# talk to the DNS service directly (no ADWS needed), so this works even before
+# the directory is fully up. This is what lets replication proceed and ADWS come
+# up in the wait below.
+- name: Forward parent-forest DNS to the parent DC (post-promotion, as admin)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      $parent = '{{ parent_domain_fqdn }}'
+      $pip    = '{{ parent_dc_ip }}'
+      # General forwarder: anything this DC isn't authoritative for -> parent DC.
+      Set-DnsServerForwarder -IPAddress $pip -PassThru | Out-Null
+      # Explicit conditional forwarder for the parent zone (belt and suspenders).
+      if (-not (Get-DnsServerZone -Name $parent)) {
+        Add-DnsServerConditionalForwarderZone -Name $parent -MasterServers $pip
+      }
+      # With the forwarder in place, this DC should resolve through ITSELF first
+      # (it is authoritative for LAB) and the parent second. Pointing at the
+      # parent first made Netlogon register LAB's locator (SRV) records against
+      # the wrong server, so members could not find the LAB DC to join.
+      $self = '{{ lab_ip | default(ansible_host) }}'
+      $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4Address.IPAddress -contains $self } | Select-Object -First 1
+      if ($cfg) { Set-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -ServerAddresses @($self, $pip) }
+      Clear-DnsClientCache
+      Restart-Service DNS -ErrorAction SilentlyContinue
+      # Re-register this DC's locator records into its own zone.
+      Restart-Service Netlogon -Force -ErrorAction SilentlyContinue
+      ipconfig /registerdns | Out-Null
+      nltest /dsregdns | Out-Null
+      $Ansible.Changed = $true
+  when: not is_child_dc.result
+  ignore_errors: true
+
+# A freshly promoted child DC must replicate the forest from the parent before
+# NTDS (the AD database) will start. That initial sync is sensitive to CLOCK
+# SKEW (Kerberos rejects a >5 min offset) and to timing/load, which is why it
+# has been intermittent. So: (1) sync this box's clock to the parent, (2) give
+# NTDS a chance to come up, (3) if it hasn't, reboot ONCE more to let the sync
+# finish and try again, (4) only then declare it broken — with the real error.
+
+- name: Sync the child DC clock to the parent (Kerberos needs <5 min skew)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      w32tm /config /manualpeerlist:"{{ parent_dc_ip }}" /syncfromflags:manual /update | Out-Null
+      Restart-Service w32time
+      Start-Sleep 3
+      w32tm /resync /force | Out-Null
+      $Ansible.Changed = $true
+  when: not is_child_dc.result
+  ignore_errors: true
+
+- name: Confirm the directory service (NTDS) started (first attempt)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      if ((Get-Service NTDS).Status -ne 'Running') {
+        Start-Service NTDS
+        Start-Service ADWS
+      }
+      $Ansible.Result  = @{ ntds = "$((Get-Service NTDS).Status)" }
+      $Ansible.Changed = $false
+  register: ntds_first
+  until: ntds_first.result.ntds == 'Running'
+  retries: 12
+  delay: 15
+  failed_when: false
+
+# Second boot: lets a partially-completed initial replication finish. The DC
+# often comes up cleanly on the next boot once sync has progressed + time synced.
+- name: Reboot the child DC once more if NTDS still has not started
+  ansible.windows.win_reboot:
+    reboot_timeout: 1200
+    post_reboot_delay: 45
+    msg: "MAD: second boot to let the child DC finish initial replication"
+  when: ntds_first.result.ntds != 'Running'
+
+- name: Confirm the directory service (NTDS) started (after the extra reboot)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      if ((Get-Service NTDS).Status -ne 'Running') { Start-Service NTDS; Start-Service ADWS }
+      $Ansible.Result  = @{ ntds = "$((Get-Service NTDS).Status)" }
+      $Ansible.Changed = $false
+  register: ntds_second
+  until: ntds_second.result.ntds == 'Running'
+  retries: 20
+  delay: 15
+  failed_when: false
+  when: ntds_first.result.ntds != 'Running'
+
+# Decide the final state from whichever check actually ran. (The second check
+# is skipped when NTDS was already Running on the first, so we must not read it
+# unconditionally — doing so is what made this fail spuriously before.)
+- name: Determine whether NTDS is up
+  ansible.builtin.set_fact:
+    ntds_ok: >-
+      {{ (ntds_first.result.ntds == 'Running')
+         or ((ntds_second.result | default({})).get('ntds', '') == 'Running') }}
+
+- name: Gather the real reason NTDS will not start (only if still down)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      # Start-Service surfaces the real Win32 reason as a .NET exception — far
+      # more reliable than capturing net.exe output (which is blank when the
+      # service is stuck in START_PENDING).
+      $status = "$((Get-Service NTDS).Status)"
+      $startErr = ''
+      try { Start-Service NTDS -ErrorAction Stop } catch { $startErr = $_.Exception.Message }
+      $ds = Get-WinEvent -LogName 'Directory Service' -MaxEvents 12 |
+            Where-Object { $_.LevelDisplayName -in 'Error','Warning' } |
+            ForEach-Object { "$($_.Id): $(($_.Message -split "`n")[0])" }
+      # Can we even reach the parent on the AD RPC endpoint-mapper (tcp/135)?
+      $rpc = (Test-NetConnection -ComputerName {{ parent_dc_ip }} -Port 135 -WarningAction SilentlyContinue).TcpTestSucceeded
+      $repl = (repadmin /showrepl 2>&1 | Select-String -Pattern 'error|failed|cannot' | Select-Object -First 3 |
+               ForEach-Object { $_.ToString().Trim() }) -join ' || '
+      $Ansible.Result = @{
+        status    = $status
+        start_err = $startErr
+        ds        = ($ds -join ' || ')
+        rpc135    = [bool]$rpc
+        repl      = $repl
+      }
+      $Ansible.Changed = $false
+  register: ntds_diag
+  when: not (ntds_ok | bool)
+
+- name: Stop clearly if the child DC never came up
+  ansible.builtin.fail:
+    msg: |
+      NTDS is not running on {{ inventory_hostname }} (status
+      '{{ ntds_diag.result.status | default('unknown') }}') after a clock sync and
+      a second reboot. Re-run menu [2] — it recreates a wedged child DC on its own.
+      --- Start-Service error: {{ ntds_diag.result.start_err | default('(none)') }}
+      --- can reach parent tcp/135 (RPC): {{ ntds_diag.result.rpc135 | default('?') }}
+      --- Directory Service log: {{ ntds_diag.result.ds | default('(none)') }}
+      --- replication errors: {{ ntds_diag.result.repl | default('(none)') }}
+  when: not (ntds_ok | bool)
+# ====================================================================
+
+# Child DCs replicate the parent partitions on first boot, so ADWS can be slow.
+# Poll with short calls, Ansible-level retries, and a long window. The result is
+# a dict carrying diagnostics (ADWS state, parent reachability, parent-SRV DNS,
+# and the real Get-ADDomain error) so a persistent failure explains itself in
+# the final fatal output instead of a bare "result: false".
+- name: Wait for child AD web services to answer (up to ~10 min)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      # Re-assert the parent forwarder every poll (idempotent, cheap) in case the
+      # one-shot above ran before the DNS service was ready, or dcpromo re-reset
+      # it. No service restarts here — just keep the forwarder present.
+      Set-DnsServerForwarder -IPAddress '{{ parent_dc_ip }}' | Out-Null
+      try { Start-Service ADWS } catch {}   # harmless; we now connect as admin
+      $diag = [ordered]@{}
+      $diag.adws        = "$((Get-Service ADWS).Status)"
+      $diag.parent_ping = [bool](Test-Connection -ComputerName '{{ parent_dc_ip }}' -Count 1 -Quiet)
+      $diag.parent_srv  = [bool](Resolve-DnsName -Name '_ldap._tcp.{{ parent_domain_fqdn }}' -Type SRV)
+      $diag.ntds        = "$((Get-Service NTDS).Status)"
+      $diag.netlogon    = "$((Get-Service Netlogon).Status)"
+      $diag.dns_svc     = "$((Get-Service DNS).Status)"
+      # ADWS's own reason for not running, if it logged one.
+      $ev = Get-WinEvent -LogName 'Active Directory Web Services' -MaxEvents 5 |
+            Where-Object { $_.LevelDisplayName -in 'Error','Warning' } | Select-Object -First 1
+      $diag.adws_event  = if ($ev) { "$($ev.Id): $(($ev.Message -split "`n")[0])" } else { '' }
+      $ok = $false; $err = ''
+      try { Import-Module ActiveDirectory -EA Stop; Get-ADDomain -Server localhost -EA Stop | Out-Null; $ok = $true }
+      catch { $err = $_.Exception.Message }
+      $diag.err = $err
+      $Ansible.Result  = @{ ready = $ok; diag = $diag }
+      $Ansible.Changed = $false
+  register: child_ready
+  until: child_ready.result.ready
+  retries: 40
+  delay: 15
+
+# Runs as LAB\Administrator (above), so this succeeds. Keep 'vagrant' privileged
+# in the child domain too, as a convenience login. Idempotent.
+- name: Also keep 'vagrant' a (child) Domain Admin (convenience login)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $already = Get-ADGroupMember -Identity "Domain Admins" -ErrorAction SilentlyContinue |
+                 Where-Object { $_.SamAccountName -eq 'vagrant' }
+      if (-not $already) { Add-ADGroupMember -Identity "Domain Admins" -Members vagrant }
+      $Ansible.Changed = $true
+  ignore_errors: true
+
+# The parent<->child trust is automatic. The DELIBERATE misconfig is leaving
+# SID filtering relaxed so a forged SIDHistory (Enterprise Admins) survives
+# the hop. Intra-forest trusts don't filter by default — we just make sure it
+# stays that way and document the ExtraSids path for students.
+- name: (SIDHistory path) ensure intra-forest SID filtering not hardened
+  ansible.windows.win_powershell:
+    script: |
+      # netdom trust is a no-op for parent/child, but we assert the quarantine
+      # flag is OFF so the child->parent ExtraSids attack works as taught.
+      netdom trust {{ parent_domain_fqdn }} /domain:{{ domain_fqdn }} /quarantine:No 2>$null
+      $Ansible.Changed = $false
+  when: enable_sid_history | default(false) | bool
+  ignore_errors: true

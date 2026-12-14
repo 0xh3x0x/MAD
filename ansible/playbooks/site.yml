@@ -1,0 +1,204 @@
+---
+# =====================================================================
+# MAD — full provisioning run. ONE idempotent playbook: safe to run on a
+# fresh lab OR to resume/repair a half-built one. It figures out each host's
+# state itself (see play 0) so you never choose between "build" and "continue".
+#   detect -> base -> roots -> child -> members -> objects -> trusts -> vulns
+# Run from ansible/:  ansible-playbook playbooks/site.yml -e @../config.yml
+# =====================================================================
+
+# ---------- 0. Detect each host's state ----------
+# A box where the local 'vagrant' account still answers WinRM has NOT been
+# promoted to a DC yet (DCs lose their local SAM), so it still needs base setup
+# and promotion. A box where local 'vagrant' no longer answers is already a
+# promoted DC — we must NOT re-run base/promotion on it (there is no local
+# account to log in as), only the later idempotent steps with domain creds.
+# We sort hosts into mad_fresh / mad_ready groups accordingly.
+- name: Detect host state (fresh box vs already-promoted DC)
+  hosts: domain_controllers:servers:workstations
+  gather_facts: false
+  tasks:
+    - name: Probe WinRM as the local 'vagrant' account
+      ansible.windows.win_ping:
+      vars:
+        ansible_user: vagrant
+        ansible_password: "{{ box_admin_password }}"
+      register: local_probe
+      ignore_unreachable: true
+      ignore_errors: true
+
+    - name: Classify host (fresh = local vagrant still works = not yet a DC)
+      ansible.builtin.group_by:
+        key: >-
+          mad_{{ 'ready'
+                 if (local_probe.unreachable | default(false))
+                 or (local_probe.failed | default(false))
+                 else 'fresh' }}
+
+# ---------- 0b. Open the firewall on ALREADY-promoted DCs ----------
+# Fresh hosts get the firewall disabled by the base role below; but an already-
+# promoted DC skips base, so disable it here (domain creds) — otherwise a child
+# DC being (re)built can't reach the parent on RPC/tcp-135 to replicate.
+- name: Open the lab firewall on already-promoted DCs
+  tags: [firewall]
+  hosts: mad_ready:&domain_controllers
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  tasks:
+    - name: Disable Windows Firewall on all profiles (lab)
+      ansible.windows.win_powershell:
+        script: |
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+          $Ansible.Changed = $true
+      ignore_errors: true
+
+# ---------- 1. Base hardening/weakening on hosts that still need it ----------
+- name: Base — hosts not yet promoted
+  tags: [base]
+  hosts: mad_fresh
+  gather_facts: false
+  pre_tasks:
+    - name: Wait for the lab IP to be reachable (WinRM)
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 150
+  roles:
+    - base
+
+# ---------- 2. Promote ROOT forests (HAWKINS + STARCOURT) ----------
+# Only hosts still "fresh" — an already-promoted root is left alone.
+- name: Promote root domain controllers
+  tags: [forest]
+  hosts: mad_fresh:&root_dc
+  gather_facts: false
+  vars:
+    run_trust: false          # trusts come later, once both roots are up
+  roles:
+    - ad-forest
+
+# ---------- 3. Promote CHILD domain (needs its parent root first) ----------
+- name: Promote child domain controllers
+  tags: [forest]
+  hosts: mad_fresh:&child_dc
+  gather_facts: false
+  vars:
+    run_trust: false
+  roles:
+    - ad-forest
+
+# ---------- 2b. Child DC DNS / locator health (idempotent) ----------
+# Runs in full builds AND when continuing a stopped build, so a child DC whose
+# locator records never registered gets repaired before members try to join.
+- name: Child DC DNS + locator records
+  tags: [childdns]
+  hosts: child_dc
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  tasks:
+    - include_role:
+        name: ad-forest
+        tasks_from: child_dns.yml
+
+# ---------- 2c. Lab firewall on the DCs (idempotent) ----------
+# For a fresh build the base role already disables the firewall pre-promotion.
+# This play exists for the CONTINUE/REPAIR paths, where base is skipped on the
+# already-promoted DCs: it (re)disables the firewall on each DC over domain-
+# admin creds, so DC-to-DC RPC/replication (tcp/135 + dynamic range) is open.
+- name: Open the lab firewall on the domain controllers
+  tags: [firewall]
+  hosts: domain_controllers
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  tasks:
+    - name: Disable Windows Firewall on all profiles (lab)
+      ansible.windows.win_powershell:
+        script: |
+          Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+          $Ansible.Changed = $true
+      ignore_errors: true
+
+# ---------- 3. Join member servers + workstations ----------
+- name: Join domain members
+  tags: [members]
+  hosts: servers:workstations
+  gather_facts: false
+  roles:
+    - domain-member
+
+# ---------- 4. Populate users / groups / OUs on each DC ----------
+# DCs are promoted now, so connect as the built-in DOMAIN Administrator.
+- name: Create AD objects
+  tags: [objects]
+  hosts: root_dc:child_dc
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  roles:
+    - ad-objects
+
+# ---------- 5. Trusts (cross-forest) — both roots now exist ----------
+- name: Wire up trusts
+  tags: [trusts]
+  hosts: root_dc
+  gather_facts: false
+  vars:
+    run_trust: true
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  tasks:
+    - include_role:
+        name: ad-forest
+        tasks_from: trust.yml
+
+# ---------- 6. Plant the vulnerabilities ----------
+- name: Vulns — domain-level (ACL / Kerberos / DC-resident host vulns)
+  tags: [vulns]
+  hosts: root_dc:child_dc
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  roles:
+    - vuln-acl
+    - vuln-kerberos
+    - vuln-host      # DC-resident: karen RDP session (tscon), Spooler/PetitPotam
+
+- name: Vulns — ADCS forest
+  tags: [vulns]
+  hosts: adcs
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+  roles:
+    - vuln-adcs
+
+- name: Vulns — MSSQL host
+  tags: [vulns]
+  hosts: mssql
+  gather_facts: false
+  roles:
+    - vuln-mssql
+
+- name: Vulns — privileges + host-resident
+  tags: [vulns]
+  hosts: servers:workstations
+  gather_facts: false
+  roles:
+    - vuln-privs
+    - vuln-host
+
+# ---------- 7. Linux Kerberos integration ----------
+- name: DND-SERVER — SSSD / Kerberos / keytab
+  tags: [linux]
+  hosts: kerberos_linux
+  gather_facts: true
+  roles:
+    - linux-kerberos

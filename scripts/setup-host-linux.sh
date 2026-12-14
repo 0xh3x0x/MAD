@@ -34,18 +34,27 @@ apt install -y virtualbox virtualbox-ext-pack || true
 
 # Vagrant
 echo "[*] Installing Vagrant..."
+VAGRANT_VER="2.4.9"
 if ! command -v vagrant >/dev/null 2>&1; then
-  wget -q https://releases.hashicorp.com/vagrant/2.4.9/vagrant_2.4.9-1_amd64.deb
-  dpkg -i vagrant_2.4.1_linux_amd64.deb || apt -f install -y
-  rm vagrant_2.4.1_linux_amd64.deb
+  DEB="vagrant_${VAGRANT_VER}-1_amd64.deb"
+  wget -q "https://releases.hashicorp.com/vagrant/${VAGRANT_VER}/${DEB}"
+  dpkg -i "${DEB}" || apt -f install -y
+  rm -f "${DEB}"
 fi
 
-# Python libraries (MAD controller)
+# Python libraries: MAD controller + Ansible WinRM stack
 echo "[*] Installing Python libraries..."
 pip3 install --upgrade pip
 pip3 install \
   pyyaml \
-  wcwidth
+  "ansible-core>=2.16" \
+  "pywinrm>=0.4.3" \
+  requests-ntlm
+
+# Ansible collections for AD provisioning
+echo "[*] Installing Ansible collections..."
+ansible-galaxy collection install -r "$(dirname "$0")/../ansible/requirements.yml" \
+  -p "$(dirname "$0")/../ansible/collections" || true
 
 # Optional AD interaction tools (NO exploitation)
 echo "[*] Installing optional AD tooling..."

@@ -1,0 +1,65 @@
+body {
+    background-color: #0d0d0d;
+    color: #00ff41; /* Classic Matrix/Terminal Green */
+    font-family: 'Courier New', monospace;
+    margin: 0;
+}
+
+.container {
+    max-width: 900px;
+    margin: 50px auto;
+    border: 3px double #00ff41;
+    padding: 20px;
+    background: rgba(0, 20, 0, 0.9);
+}
+
+header {
+    text-align: center;
+    border-bottom: 2px solid #00ff41;
+    padding-bottom: 20px;
+}
+
+.doe-seal {
+    color: #ff3333; /* DOE ASCII in Red to signal corruption */
+    font-weight: bold;
+}
+
+nav {
+    margin: 20px 0;
+    text-align: center;
+}
+
+nav a {
+    color: #00ff41;
+    text-decoration: none;
+    padding: 10px 20px;
+    border: 1px solid #00ff41;
+}
+
+nav a:hover, .warning:hover {
+    background: #ff3333;
+    color: black;
+}
+
+.alert {
+    background: #ff3333;
+    color: white;
+    padding: 10px;
+    margin-top: 20px;
+    animation: blink 0.8s infinite;
+}
+
+@keyframes blink {
+    0% { opacity: 1; }
+    50% { opacity: 0; }
+    100% { opacity: 1; }
+}
+
+.crt-scanlines {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%);
+    background-size: 100% 4px;
+    z-index: 10;
+    pointer-events: none;
+}
