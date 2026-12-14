@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <a href="https://0xh3x0x.github.io/MAD/">
+  <a href="https://mindflayer-realm.vercel.app/">
     <img src="https://img.shields.io/badge/🌐_Companion_site-Visit-FF2A2A?style=for-the-badge">
   </a>
 </p>
