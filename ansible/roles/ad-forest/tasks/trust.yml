@@ -1,0 +1,87 @@
+---
+# Cross-forest trust: STARCOURT.MAD <-> HAWKINS.MAD ("Interdimensional Trust").
+# Runs on BOTH forest-root DCs. Each side gets a DNS forwarder for the other
+# forest (a forest trust needs name resolution in both directions); the trust
+# itself is created once, from the side that has trust_with set (STARCOURT).
+# The deliberate weakness is enabling SID history across the forest trust.
+
+- name: Work out the partner forest (the other forest-root DC)
+  set_fact:
+    partner_host: "{{ (groups['root_dc'] | difference([inventory_hostname])) | first }}"
+
+- name: Partner forest details
+  set_fact:
+    partner_fqdn: "{{ hostvars[partner_host].domain_fqdn }}"
+    partner_ip: "{{ hostvars[partner_host].lab_ip | default(hostvars[partner_host].ansible_host) }}"
+    partner_built: "{{ partner_host in ansible_play_hosts_all }}"
+
+- name: Conditional forwarder to the partner forest
+  ansible.windows.win_powershell:
+    script: |
+      $zone = '{{ partner_fqdn }}'
+      $ip   = '{{ partner_ip }}'
+      $z = Get-DnsServerZone -Name $zone -ErrorAction SilentlyContinue
+      if (-not $z) {
+        Add-DnsServerConditionalForwarderZone -Name $zone -MasterServers $ip
+        $Ansible.Changed = $true
+      } else { $Ansible.Changed = $false }
+  when: partner_built | bool
+
+- name: Wait until the partner forest's DC locator record resolves
+  ansible.windows.win_powershell:
+    script: |
+      Clear-DnsClientCache
+      $ok = [bool](Resolve-DnsName -Name '_ldap._tcp.dc._msdcs.{{ partner_fqdn }}' -Type SRV -DnsOnly -ErrorAction SilentlyContinue)
+      $Ansible.Result  = @{ ready = $ok }
+      $Ansible.Changed = $false
+  register: partner_dns
+  until: partner_dns.result.ready
+  retries: 20
+  delay: 15
+  when: partner_built | bool
+
+- name: Create the forest trust (both directions, from this side)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $local  = '{{ domain_fqdn }}'
+      $remote = '{{ trust_with }}'
+      if (Get-ADTrust -Filter "Target -eq '$remote'" -Server localhost -ErrorAction SilentlyContinue) {
+        $Ansible.Changed = $false
+        return
+      }
+      $ctxL = New-Object System.DirectoryServices.ActiveDirectory.DirectoryContext('Forest', $local)
+      $ctxR = New-Object System.DirectoryServices.ActiveDirectory.DirectoryContext('Forest', $remote,
+                '{{ domain_admin_user }}@{{ trust_with }}', '{{ domain_admin_password }}')
+      $lf = [System.DirectoryServices.ActiveDirectory.Forest]::GetForest($ctxL)
+      $rf = [System.DirectoryServices.ActiveDirectory.Forest]::GetForest($ctxR)
+      $lf.CreateTrustRelationship($rf, '{{ trust_direction }}')
+      $Ansible.Changed = $true
+  when:
+    - trust_with is defined
+    - partner_built | bool
+  no_log: true
+
+- name: Confirm the trust exists
+  ansible.windows.win_powershell:
+    script: |
+      $t = Get-ADTrust -Filter "Target -eq '{{ trust_with }}'" -Server localhost -ErrorAction SilentlyContinue
+      if (-not $t) { throw "Forest trust to {{ trust_with }} was not created." }
+      $Ansible.Result  = @{ direction = "$($t.Direction)"; forest = [bool]$t.ForestTransitive }
+      $Ansible.Changed = $false
+  when:
+    - trust_with is defined
+    - partner_built | bool
+
+- name: Enable SID history across the forest trust (the misconfig)
+  ansible.windows.win_powershell:
+    script: |
+      netdom trust {{ domain_fqdn }} /domain:{{ trust_with }} /enablesidhistory:Yes `
+        /userD:{{ domain_admin_user }}@{{ trust_with }} /passwordD:{{ domain_admin_password }} 2>$null
+      $Ansible.Changed = $true
+  when:
+    - trust_with is defined
+    - partner_built | bool
+    - disable_sid_filtering | default(false) | bool
+  ignore_errors: true
+  no_log: true

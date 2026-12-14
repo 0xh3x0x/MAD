@@ -1,0 +1,10 @@
+---
+# SQL Express installer. The public direct link rotates between releases —
+# pin the one you want. 2019 Express example path shown; verify before a run.
+mssql_express_url: "https://download.microsoft.com/download/7/f/8/7f8a9c43-4c60-40c3-92eb-ca056a9b4b32/SQLEXPR_x64_ENU.exe"
+sa_password: "Sa_Str0ng!Pass2024"
+# Per the Notion ARCADE-PC01 page the service account is HAWKINS\svc.mssql
+# (SPN MSSQLSvc/ARCADE-PC01.HAWKINS.MAD:1433), and svc.mssql is granted
+# IMPERSONATE on login HAWKINS\karen.wheeler (who can run xp_dirtree).
+mssql_service_account: "HAWKINS\\svc.mssql"
+mssql_impersonate_login: "HAWKINS\\karen.wheeler"

@@ -1,0 +1,88 @@
+---
+# =====================================================================
+# MAD — single source of truth for the virtual machines.
+# Consumed by BOTH the provider Vagrantfiles and the Ansible inventory
+# generator (scripts/gen_inventory.py), so IPs never drift between them.
+# =====================================================================
+# component: maps to the config.yml toggle that enables this host.
+# os:        windows | linux   (selects base box + communicator)
+# roles:     Ansible groups this host belongs to (drives provisioning).
+# =====================================================================
+
+network:
+  prefix: "172.16.56"          # Avoids VirtualBox's default 192.168.56.0/24 so VBox+VMware can coexist
+  netmask: "255.255.255.0"
+
+machines:
+  # ---------------- HAWKINS.MAD  (root forest) ----------------
+  - name: VECNA-DC01
+    component: install_root_ad
+    os: windows
+    ip: "172.16.56.110"
+    memory: 3072
+    cpus: 2
+    roles: [domain_controllers, hawkins, root_dc]
+    dns: ["172.16.56.110", "172.16.56.115"]
+
+  - name: ARCADE-PC01
+    component: install_root_ad
+    os: windows
+    ip: "172.16.56.120"
+    memory: 3072
+    cpus: 2
+    roles: [servers, hawkins, mssql]
+    dns: ["172.16.56.110"]
+
+  - name: DND-SERVER
+    component: install_root_ad
+    os: linux
+    ip: "172.16.56.125"
+    memory: 1536
+    cpus: 1
+    roles: [linux, hawkins, kerberos_linux]
+    dns: ["172.16.56.110"]
+
+  # ------------- LAB.HAWKINS.MAD  (child domain) --------------
+  - name: BRENNER-DC02
+    component: install_child_ad
+    os: windows
+    ip: "172.16.56.115"
+    memory: 3072
+    cpus: 2
+    roles: [domain_controllers, lab_hawkins, child_dc]
+    # PARENT DC FIRST: a child DC must resolve its parent forest's SRV records
+    # (_ldap._tcp.HAWKINS.MAD) to replicate and initialise. VECNA (.110) is
+    # authoritative for HAWKINS.MAD; querying self (.115) first dead-ends, since
+    # this box is only authoritative for LAB.HAWKINS.MAD. Self is the fallback.
+    dns: ["172.16.56.110", "172.16.56.115"]
+
+  - name: LAB-SYSTEM01
+    component: install_child_ad
+    os: windows
+    ip: "172.16.56.130"
+    memory: 2560
+    cpus: 2
+    roles: [servers, lab_hawkins, web, delegation]
+    # LAB DC first, forest-root DC (.110) as fallback for cross-domain lookups.
+    dns: ["172.16.56.115", "172.16.56.110"]
+
+  - name: BYERS-PC01
+    component: install_child_ad
+    os: windows
+    ip: "172.16.56.135"
+    memory: 2560
+    cpus: 2
+    roles: [workstations, lab_hawkins, host_vulns]
+    # LAB DC first, forest-root DC (.110) as fallback for cross-domain lookups.
+    dns: ["172.16.56.115", "172.16.56.110"]
+
+  # --------------- STARCOURT.MAD  (ADCS forest) ---------------
+  # Named DC03 to match the VECNA-DC01 / BRENNER-DC02 / STARCOURT-DC03 convention.
+  - name: STARCOURT-DC03
+    component: install_adcs
+    os: windows
+    ip: "172.16.56.155"
+    memory: 3072
+    cpus: 2
+    roles: [domain_controllers, starcourt, root_dc, adcs]
+    dns: ["172.16.56.155", "172.16.56.110"]

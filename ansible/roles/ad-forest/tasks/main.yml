@@ -1,0 +1,31 @@
+---
+# =====================================================================
+# ad-forest — promotes Domain Controllers and wires up trusts.
+# Runs only on hosts in the 'domain_controllers' group.
+# domain_role (root|child) and trust vars come from group_vars/<domain>.yml
+# =====================================================================
+
+- name: Install AD DS + DNS + management tools
+  ansible.windows.win_feature:
+    name:
+      - AD-Domain-Services
+      - DNS
+      - RSAT-AD-PowerShell
+      - RSAT-ADDS
+    include_management_tools: true
+    state: present
+  register: adds_feature
+
+- name: Promote ROOT forest ({{ domain_fqdn }})
+  include_tasks: promote_root.yml
+  when: domain_role == 'root'
+
+- name: Promote CHILD domain ({{ domain_fqdn }})
+  include_tasks: promote_child.yml
+  when: domain_role == 'child'
+
+- name: Configure cross-forest trust
+  include_tasks: trust.yml
+  when:
+    - trust_with is defined
+    - run_trust | default(true) | bool

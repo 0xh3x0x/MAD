@@ -1,0 +1,15 @@
+---
+# LAB.HAWKINS.MAD — child domain of HAWKINS.MAD
+domain_fqdn: "LAB.HAWKINS.MAD"
+domain_netbios: "LAB"
+domain_role: child
+parent_domain_fqdn: "HAWKINS.MAD"
+# parent_dc_ip is derived from machines.yml by gen_inventory.py (all.vars)
+domain_mode: "WinThreshold"
+upn_suffix: "LAB.HAWKINS.MAD"
+
+# Parent<->child is an intra-forest trust: SIDHistory/SID-filtering relaxation
+# is what makes the child->parent escalation possible. Handled in ad-forest.
+enable_sid_history: true
+
+objects_data_file: users_lab.yml

@@ -1,0 +1,13 @@
+---
+# esc10.yml — weak certificate mapping (StrongCertificateBindingEnforcement off
+# + permissive SCHANNEL CertificateMappingMethods). Opt-in via esc_enable_10.
+- name: ESC10 — weak certificate mapping
+  ansible.windows.win_regedit:
+    path: "{{ item.path }}"
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: dword
+  loop:
+    - { path: 'HKLM:\SYSTEM\CurrentControlSet\Services\Kdc', name: 'StrongCertificateBindingEnforcement', data: 0 }
+    - { path: 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL', name: 'CertificateMappingMethods', data: 4 }
+  when: esc_enable_10 | bool

@@ -1,0 +1,115 @@
+---
+# =====================================================================
+# base — runs on every Windows host BEFORE any AD work.
+# Rename, DNS, firewall, and attack-surface shaping (Defender/AMSI/WDigest).
+# =====================================================================
+
+# On VMware/Windows we reach this host over the NAT-forwarded WinRM port, and
+# the host-only (lab) adapter has no IP yet. Assign it here, over that NAT
+# connection. We configure the OTHER adapter, so our own session is never
+# touched — and we deliberately do NOT restart WinRM (that would drop Ansible).
+# WinRM already listens on all addresses, so the new IP is served without one.
+#
+# Reconfiguring a NIC can still make a freshly-booted box briefly drop the WinRM
+# connection ("Remote end closed connection without response"). That's transient
+# and the change is idempotent, so we tolerate one drop: run it, ignore an
+# unreachable/error, reconnect, then run it again to confirm.
+- name: Assign the static lab IP to the host-only adapter (first attempt)
+  ansible.windows.win_powershell: &assign_lab_ip
+    script: |
+      $ip  = "{{ lab_ip }}"
+      $dns = "{{ dns_servers | join(',') }}".Split(",")
+      $cfg = Get-NetIPConfiguration | Where-Object {
+        $_.NetAdapter.Status -eq "Up" -and -not $_.IPv4DefaultGateway
+      } | Select-Object -First 1
+      if ($cfg) {
+        $i = $cfg.InterfaceIndex
+        $have = Get-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.IPAddress -eq $ip }
+        if (-not $have) {
+          Get-NetIPAddress -InterfaceIndex $i -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+          New-NetIPAddress -InterfaceIndex $i -IPAddress $ip -PrefixLength 24 | Out-Null
+        }
+        Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses $dns -ErrorAction SilentlyContinue
+        Set-NetConnectionProfile -InterfaceIndex $i -NetworkCategory Private -ErrorAction SilentlyContinue
+        New-NetFirewallRule -DisplayName "MAD-WinRM-5985" -Direction Inbound -Action Allow `
+          -Protocol TCP -LocalPort 5985 -Profile Any -ErrorAction SilentlyContinue | Out-Null
+      }
+  when: configure_lab_ip | default(false) | bool
+  ignore_unreachable: true
+  ignore_errors: true
+
+- name: Reconnect if assigning the lab IP dropped WinRM
+  ansible.builtin.wait_for_connection:
+    delay: 5
+    timeout: 180
+  when: configure_lab_ip | default(false) | bool
+
+- name: Assign the static lab IP to the host-only adapter (confirm, idempotent)
+  ansible.windows.win_powershell: *assign_lab_ip
+  when: configure_lab_ip | default(false) | bool
+
+- name: Set static DNS on the lab interface
+  ansible.windows.win_dns_client:
+    adapter_names: "*"
+    dns_servers: "{{ dns_servers }}"
+  when: dns_servers | length > 0
+
+- name: Rename computer to its MAD name
+  ansible.windows.win_hostname:
+    name: "{{ machine_name }}"
+  register: rename
+
+- name: Reboot after rename
+  ansible.windows.win_reboot:
+  when: rename.reboot_required
+
+- name: Ensure WinRM + SMB allowed through the firewall (lab net only)
+  community.windows.win_firewall_rule:
+    name: "{{ item.name }}"
+    localport: "{{ item.port }}"
+    action: allow
+    direction: in
+    protocol: tcp
+    enabled: true
+    state: present
+  loop:
+    - { name: "MAD-WinRM", port: 5985 }
+    - { name: "MAD-SMB",   port: 445 }
+
+# Disable the Windows Firewall entirely on the lab machines. This is standard
+# for a deliberately-vulnerable AD lab (GOAD does the same) and — critically —
+# it unblocks the RPC endpoint mapper (tcp/135) and the dynamic RPC range that
+# domain controllers need for REPLICATION. Without this, a child DC can't pull
+# the directory from its parent (Win32 8419 "DSA object could not be found"),
+# so NTDS never starts. dcpromo's own firewall rules only apply on certain
+# network profiles, so the lab NIC landing on "Public" after a reboot silently
+# re-blocks RPC — turning the firewall off removes that whole class of failure.
+- name: Disable Windows Firewall on all profiles (lab — unblocks AD RPC/replication)
+  ansible.windows.win_powershell:
+    script: |
+      Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+      $Ansible.Changed = $true
+  ignore_errors: true
+
+# ---------------- attack-surface shaping ----------------
+- name: Disable Microsoft Defender real-time protection (lab mode)
+  ansible.windows.win_powershell:
+    script: |
+      Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+      Set-MpPreference -DisableIOAVProtection $true -ErrorAction SilentlyContinue
+  when: defender_disabled | bool
+  ignore_errors: true     # Defender may be tombstoned on some boxes
+
+- name: Enable WDigest plaintext credential caching (so LSASS holds cleartext)
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest
+    name: UseLogonCredential
+    data: 1
+    type: dword
+  when: wdigest_plaintext | bool
+
+- name: Install Sysmon with a lab config (blue-team layer)
+  include_tasks: sysmon.yml
+  when: enable_sysmon | bool

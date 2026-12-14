@@ -1,0 +1,33 @@
+---
+# =====================================================================
+# vuln-kerberos — Kerberos-abuse surface. Self-filters data/vulns.yml.
+# Each mode is its own task file for manageability:
+#   asreproast.yml   — DONT_REQ_PREAUTH on flagged users
+#   unconstrained.yml — TrustedForDelegation on target computers
+#   constrained.yml  — msDS-AllowedToDelegateTo + protocol transition
+#   kerberoast.yml   — (doc) SPN + weak pw are set in ad-objects
+# =====================================================================
+- name: Load vuln matrix
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Select Kerberos vulns for this host
+  set_fact:
+    krb_vulns: >-
+      {{ vulnsdata.vulns
+         | selectattr('role', 'equalto', 'vuln-kerberos')
+         | selectattr('host', 'equalto', inventory_hostname)
+         | selectattr('enabled') | list }}
+
+- name: AS-REP roasting
+  include_tasks: asreproast.yml
+
+- name: Unconstrained delegation
+  include_tasks: unconstrained.yml
+
+- name: Constrained delegation
+  include_tasks: constrained.yml
+
+- name: Kerberoasting (documented; surface set in ad-objects)
+  include_tasks: kerberoast.yml

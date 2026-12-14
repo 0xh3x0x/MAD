@@ -1,0 +1,60 @@
+---
+# Plant an interactive session for a privileged-ish user so their cleartext
+# creds sit in LSASS (WDigest on) — the classic "dump creds from a session".
+- name: Resolve the session user's real password from the domain data file
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/{{ objects_data_file }}"
+    name: objdata
+
+- name: Set session password fact
+  set_fact:
+    session_pw: "{{ (objdata.users | selectattr('samaccountname','equalto', v.params.cached_session_user) | map(attribute='password') | first) }}"
+
+- name: Ensure WDigest caches cleartext
+  ansible.windows.win_regedit:
+    path: HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest
+    name: UseLogonCredential
+    data: 1
+    type: dword
+
+- name: Configure autologon as {{ v.params.cached_session_user }} (creates a live session on boot)
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: string
+  loop:
+    - { name: "AutoAdminLogon", data: "1" }
+    - { name: "DefaultUserName", data: "{{ v.params.cached_session_user }}" }
+    - { name: "DefaultPassword", data: "{{ session_pw }}" }
+    - { name: "DefaultDomainName", data: "{{ domain_netbios }}" }
+  no_log: true
+
+# The scheduled task runs as the user with a stored password, i.e. a BATCH
+# logon — so the user needs the "Log on as a batch job" right, or Task Scheduler
+# refuses to register it ("logon type not granted", 0x80070569). Grant it first.
+# (The autologon above already creates the interactive session that puts this
+# user's cleartext creds in LSASS; this task just keeps a process alive in it.)
+- name: Grant "{{ v.params.cached_session_user }}" the batch-logon right
+  ansible.windows.win_user_right:
+    name: SeBatchLogonRight
+    users:
+      - "{{ domain_netbios }}\\{{ v.params.cached_session_user }}"
+    action: add
+  ignore_errors: true
+
+- name: Keep the logon session warm (scheduled task running as the user)
+  community.windows.win_scheduled_task:
+    name: MAD-KeepSession
+    username: "{{ domain_netbios }}\\{{ v.params.cached_session_user }}"
+    password: "{{ session_pw }}"
+    logon_type: password
+    run_level: limited
+    actions:
+      - path: powershell.exe
+        arguments: -NoProfile -WindowStyle Hidden -Command "Start-Sleep 999999"
+    triggers:
+      - type: logon
+    state: present
+  no_log: true
+  ignore_errors: true

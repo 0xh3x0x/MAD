@@ -1,0 +1,21 @@
+---
+# configure.yml — plant the MSSQL attack surface:
+#   xp_cmdshell enabled, Windows logins for the svc + impersonation target,
+#   svc.mssql can EXECUTE AS the impersonation login, and xp_dirtree exposed
+#   to public (UNC-coerce / enumeration).
+- name: Configure MSSQL attack surface (xp_cmdshell + impersonation + linked server)
+  ansible.windows.win_shell: |
+    Import-Module SqlServer -ErrorAction Stop   # Invoke-Sqlcmd lives here
+    $q = @"
+    EXEC sp_configure 'show advanced options', 1; RECONFIGURE;
+    EXEC sp_configure 'xp_cmdshell', 1; RECONFIGURE;   -- xp_cmdshell + xp_dirtree surface
+    -- Windows logins (domain accounts)
+    IF SUSER_ID('{{ mssql_service_account }}') IS NULL CREATE LOGIN [{{ mssql_service_account }}] FROM WINDOWS;
+    IF SUSER_ID('{{ mssql_impersonate_login }}') IS NULL CREATE LOGIN [{{ mssql_impersonate_login }}] FROM WINDOWS;
+    -- the documented impersonation: svc.mssql can EXECUTE AS karen.wheeler
+    GRANT IMPERSONATE ON LOGIN::[{{ mssql_impersonate_login }}] TO [{{ mssql_service_account }}];
+    -- karen can enumerate/coerce via xp_dirtree
+    GRANT EXECUTE ON xp_dirtree TO [public];
+    "@
+    Invoke-Sqlcmd -ServerInstance "localhost\SQLEXPRESS" -Query $q
+  ignore_errors: true

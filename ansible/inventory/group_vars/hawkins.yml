@@ -1,0 +1,12 @@
+---
+# HAWKINS.MAD — root forest / primary attack surface
+domain_fqdn: "HAWKINS.MAD"
+domain_netbios: "HAWKINS"
+domain_role: root            # root | child
+forest_mode: "WinThreshold"  # 2016 functional level (WS2019 default)
+domain_mode: "WinThreshold"
+upn_suffix: "HAWKINS.MAD"
+
+# data file (in ../../data) describing this domain's users/groups/OUs
+objects_data_file: users_hawkins.yml
+parent_domain_netbios: "HAWKINS"

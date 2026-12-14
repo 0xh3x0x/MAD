@@ -1,0 +1,35 @@
+# --- Secrets: never commit these ---
+# Generated per-deploy. The old repo committed id_rsa — do not repeat that.
+id_rsa
+id_rsa.pub
+*.pem
+*_key
+ansible/inventory/secrets.yml
+ansible/group_vars/vault.yml
+.vault_pass
+.vault-password
+
+# --- Vagrant / provider state ---
+.vagrant/
+*.box
+providers/**/.vagrant/
+
+# --- Ansible runtime ---
+*.retry
+ansible/collections/
+fact_cache/
+*.log
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# --- Editor / OS ---
+.idea/
+.vscode/
+.DS_Store
+
+# installer logs
+logs/

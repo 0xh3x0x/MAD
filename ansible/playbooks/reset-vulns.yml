@@ -1,0 +1,22 @@
+---
+# Re-apply ONLY the vulnerability layer (idempotent). Handy after reverting a
+# host to a clean AD snapshot, or when iterating on a single misconfig.
+#   ansible-playbook playbooks/reset-vulns.yml -e @../config.yml
+- hosts: root_dc:child_dc
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\vagrant"
+    ansible_password: "{{ box_admin_password }}"
+  roles: [vuln-acl, vuln-kerberos, vuln-host]
+- hosts: adcs
+  gather_facts: false
+  vars:
+    ansible_user: "{{ domain_netbios }}\\vagrant"
+    ansible_password: "{{ box_admin_password }}"
+  roles: [vuln-adcs]
+- hosts: mssql
+  gather_facts: false
+  roles: [vuln-mssql]
+- hosts: servers:workstations
+  gather_facts: false
+  roles: [vuln-privs, vuln-host]

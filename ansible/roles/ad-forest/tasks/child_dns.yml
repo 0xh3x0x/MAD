@@ -1,0 +1,115 @@
+---
+# child_dns.yml — make a CHILD DC resolvable and locatable. Idempotent; safe to
+# re-run on an already-built lab (used by its own play in site.yml, so it also
+# runs when you "Continue" a stopped build).
+#
+#  1. Forwarder to the parent DC, so this DC (authoritative only for its own
+#     zone) can resolve the parent forest's records.
+#  2. DNS client -> itself first, parent second, so Netlogon registers this
+#     DC's locator (SRV) records into its OWN zone.
+#  3. Re-register, then wait until the locator record resolves. Members join by
+#     looking that record up.
+
+- name: Child DC DNS — forwarder to parent, client to self, re-register
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      $parent = '{{ parent_domain_fqdn }}'
+      $pip    = '{{ parent_dc_ip }}'
+      $self   = '{{ lab_ip | default(ansible_host) }}'
+      Set-DnsServerForwarder -IPAddress $pip | Out-Null
+      if (-not (Get-DnsServerZone -Name $parent)) {
+        Add-DnsServerConditionalForwarderZone -Name $parent -MasterServers $pip
+      }
+      $cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4Address.IPAddress -contains $self } | Select-Object -First 1
+      if ($cfg) { Set-DnsClientServerAddress -InterfaceIndex $cfg.InterfaceIndex -ServerAddresses @($self, $pip) }
+      Clear-DnsClientCache
+      ipconfig /registerdns | Out-Null
+      nltest /dsregdns | Out-Null
+      $Ansible.Changed = $true
+
+# Is the directory already healthy? If so, skip the repair entirely.
+- name: Check whether this child DC's AD web services answer
+  ansible.windows.win_powershell:
+    script: |
+      $ok = $false
+      try { Import-Module ActiveDirectory -EA Stop; Get-ADDomain -Server localhost -EA Stop | Out-Null; $ok = $true } catch {}
+      $Ansible.Result  = @{ ready = $ok }
+      $Ansible.Changed = $false
+  register: child_adws_now
+
+# One reboot can recover a DC whose services were merely stuck (NTDS running but
+# ADWS/replication not yet advertising). It CANNOT recover a DC whose NTDS never
+# started — that means the promotion itself failed and the DC must be rebuilt.
+- name: Reboot the child DC once (recover services stuck from a boot without DNS)
+  ansible.windows.win_reboot:
+    reboot_timeout: 1200
+    post_reboot_delay: 30
+    msg: "MAD: restart child DC with parent DNS forwarder in place"
+  when: not child_adws_now.result.ready
+
+- name: Check whether the directory service (NTDS) is running
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      $svc = Get-Service NTDS
+      if ($svc.Status -ne 'Running') { net start NTDS 2>&1 | Out-Null }
+      $ev = Get-WinEvent -LogName 'Directory Service' -MaxEvents 15 |
+            Where-Object { $_.LevelDisplayName -eq 'Error' } | Select-Object -First 1
+      $Ansible.Result = @{
+        ntds    = "$((Get-Service NTDS).Status)"
+        dsevent = if ($ev) { "$($ev.Id): $(($ev.Message -split "`n")[0])" } else { '' }
+      }
+      $Ansible.Changed = $false
+  register: child_ntds
+  until: child_ntds.result.ntds == 'Running'
+  retries: 8
+  delay: 15
+  failed_when: false
+  when: not child_adws_now.result.ready
+
+- name: Stop clearly if the child DC is broken beyond in-place repair
+  ansible.builtin.fail:
+    msg: >-
+      NTDS will not start on {{ inventory_hostname }}
+      ({{ (child_ntds.result | default({})).get('ntds', 'unknown') }}), so this
+      child DC was never promoted cleanly. Just re-run menu [2] — it detects a
+      wedged child DC and recreates it automatically.
+      Directory Service error:
+      {{ (child_ntds.result | default({})).get('dsevent', '(none logged)') }}
+  when:
+    - not child_adws_now.result.ready
+    - (child_ntds.result | default({})).get('ntds', '') != 'Running'
+
+- name: Wait for the child DC's AD web services (up to ~10 min)
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      Start-Service ADWS
+      $ok = $false; $err = ''
+      try { Import-Module ActiveDirectory -EA Stop; Get-ADDomain -Server localhost -EA Stop | Out-Null; $ok = $true }
+      catch { $err = $_.Exception.Message }
+      $Ansible.Result  = @{ ready = $ok; adws = "$((Get-Service ADWS).Status)"; ntds = "$((Get-Service NTDS).Status)"; err = $err }
+      $Ansible.Changed = $false
+  register: child_adws_wait
+  until: child_adws_wait.result.ready
+  retries: 40
+  delay: 15
+  when: not child_adws_now.result.ready
+
+- name: Wait until the {{ domain_fqdn }} DC locator record resolves
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      $rec = '_ldap._tcp.dc._msdcs.{{ domain_fqdn }}'
+      $ok  = [bool](Resolve-DnsName -Name $rec -Type SRV -Server 127.0.0.1 -DnsOnly)
+      if (-not $ok) {
+        Restart-Service Netlogon -Force
+        nltest /dsregdns | Out-Null
+      }
+      $Ansible.Result  = @{ ready = $ok }
+      $Ansible.Changed = $false
+  register: child_locator
+  until: child_locator.result.ready
+  retries: 20
+  delay: 15

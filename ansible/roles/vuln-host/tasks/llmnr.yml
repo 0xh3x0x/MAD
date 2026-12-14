@@ -1,0 +1,55 @@
+---
+# LLMNR/NBT-NS poisoning victim: a privileged user periodically tries to reach
+# a MISTYPED host over SMB. With no DNS record, the client broadcasts LLMNR/
+# NBT-NS, and an attacker running Responder on the subnet captures the NetNTLM
+# hash. We keep LLMNR *enabled* (the default) and simulate the careless user.
+- name: Ensure LLMNR is NOT disabled (leave the door open)
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient
+    name: EnableMulticast
+    data: 1
+    type: dword
+
+- name: Resolve the autologon user's real password
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/{{ objects_data_file }}"
+    name: objdata
+  when: v.params.autologon_user is defined
+
+- name: Set autologon password fact
+  set_fact:
+    autologon_pw: "{{ (objdata.users | selectattr('samaccountname','equalto', v.params.autologon_user) | map(attribute='password') | first) }}"
+  when: v.params.autologon_user is defined
+
+- name: Set autologon victim if specified
+  ansible.windows.win_regedit:
+    path: HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon
+    name: "{{ item.name }}"
+    data: "{{ item.data }}"
+    type: string
+  loop:
+    - { name: "AutoAdminLogon", data: "1" }
+    - { name: "DefaultUserName", data: "{{ v.params.autologon_user }}" }
+    - { name: "DefaultPassword", data: "{{ autologon_pw }}" }
+    - { name: "DefaultDomainName", data: "{{ domain_netbios }}" }
+  when: v.params.autologon_user is defined
+  no_log: true
+
+- name: Scheduled task — victim reaches a non-existent share every 3 min
+  community.windows.win_scheduled_task:
+    name: MAD-LLMNR-Victim
+    username: "{{ domain_netbios }}\\{{ v.params.autologon_user | default('svc.mgmt') }}"
+    password: "{{ autologon_pw | default(lab_default_password) }}"
+    logon_type: password
+    actions:
+      - path: cmd.exe
+        arguments: '/c copy {{ v.params.llmnr_unc | default("\\\\ProjectZ\\SecretFiles") }} C:\\SecretFiles'
+    triggers:
+      - type: registration
+      - type: daily
+        start_boundary: "2024-01-01T08:00:00"
+        repetition:
+          interval: PT3M
+    state: present
+  no_log: true
+  ignore_errors: true

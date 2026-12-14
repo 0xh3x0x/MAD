@@ -1,0 +1,16 @@
+---
+# Install with:  ansible-galaxy collection install -r requirements.yml -p ./collections
+collections:
+  - name: ansible.windows
+    version: ">=2.5.0"
+  - name: community.windows
+    version: ">=2.3.0"
+  - name: microsoft.ad          # domain/forest/user/group/trust modules
+    version: ">=1.7.0"
+  - name: community.general
+    version: ">=9.0.0"
+  - name: ansible.utils
+    version: ">=5.0.0"
+
+# Python deps on the Ansible control node (Linux host):
+#   pip install "pywinrm>=0.4.3" "requests-ntlm" pyyaml

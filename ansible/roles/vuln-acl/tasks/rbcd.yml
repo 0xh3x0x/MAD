@@ -1,0 +1,14 @@
+---
+# rbcd.yml — Resource-Based Constrained Delegation.
+# Sets PrincipalsAllowedToDelegateToAccount on the target computer so the
+# actor group can perform S4U against it. Consumes acl_vulns entries that
+# carry params.rbcd_target.
+- name: Configure RBCD (PrincipalsAllowedToDelegateToAccount)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      $actor = Get-ADGroup -Identity '{{ item.params.allowed_actor_group }}'
+      Set-ADComputer -Identity '{{ item.params.rbcd_target | regex_replace("\\$$","") }}' -PrincipalsAllowedToDelegateToAccount $actor
+      $Ansible.Changed = $true
+  loop: "{{ acl_vulns | selectattr('params.rbcd_target', 'defined') | list }}"
+  loop_control: { label: "{{ item.id }}" }

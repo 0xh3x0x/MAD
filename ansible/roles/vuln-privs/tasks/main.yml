@@ -1,0 +1,30 @@
+---
+# =====================================================================
+# vuln-privs — grants dangerous Windows privileges (user-rights assignment)
+# to a domain principal on this host. Self-filters data/vulns.yml.
+#   SeImpersonatePrivilege     -> Potato family (NTLM->SYSTEM)
+#   SeEnableDelegationPrivilege -> configure delegation (most useful on a DC;
+#       on a member server it demonstrates the right but the payoff is at the
+#       DC where delegation objects live — kept here to match the lab map).
+# =====================================================================
+- name: Load vuln matrix
+  include_vars:
+    file: "{{ playbook_dir }}/../../data/vulns.yml"
+    name: vulnsdata
+
+- name: Select privilege vulns for this host
+  set_fact:
+    priv_vulns: >-
+      {{ vulnsdata.vulns
+         | selectattr('role', 'equalto', 'vuln-privs')
+         | selectattr('host', 'equalto', inventory_hostname)
+         | selectattr('enabled') | list }}
+
+- name: Grant privilege to principal
+  ansible.windows.win_user_right:
+    name: "{{ item.params.privilege }}"
+    users:
+      - "{{ domain_netbios }}\\{{ item.params.principal }}"
+    action: add
+  loop: "{{ priv_vulns }}"
+  loop_control: { label: "{{ item.id }}: {{ item.params.privilege }} -> {{ item.params.principal }}" }

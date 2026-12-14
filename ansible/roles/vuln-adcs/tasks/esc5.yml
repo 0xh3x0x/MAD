@@ -1,0 +1,22 @@
+---
+# esc5.yml — vulnerable PKI object access control on the CA.
+# Grants esc5_principal Issue&Manage + Manage CA via the CA ACL (PSPKI).
+- name: ESC5 — grant {{ esc5_principal }} Issue&Manage + Manage CA
+  ansible.windows.win_powershell:
+    script: |
+      # certutil can't set CA security directly; use the CA COM object.
+      $CA = New-Object -ComObject CertificateAuthority.Admin
+      # Fallback: PSPKI exposes Get/Set-CertificationAuthorityAcl
+      Import-Module PSPKI -ErrorAction SilentlyContinue
+      try {
+        Get-CertificationAuthority | Get-CertificationAuthorityAcl |
+          Add-CertificationAuthorityAcl -User '{{ esc5_principal }}' `
+            -AccessType Allow -AccessRights 'ManageCA','ManageCertificates' |
+          Set-CertificationAuthorityAcl
+        $Ansible.Changed = $true
+      } catch {
+        Write-Host "PSPKI ACL set failed: $_ — set CA security manually (certsrv.msc -> Security)."
+        $Ansible.Changed = $false
+      }
+  when: esc_enable_5 | bool
+  ignore_errors: true

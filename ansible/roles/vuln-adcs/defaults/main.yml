@@ -1,0 +1,20 @@
+---
+# ADCS config — matches the Notion ADCS pages (STARCOURT.MAD).
+ca_common_name:   "STARCOURT-DC-CA"
+install_adcs_web: true          # ESC8 surface (HTTP web enrollment)
+
+# Configured ESCs (built in the real lab)
+esc_enable_1:  true             # Starcourt-User-ESC1  (enrollee supplies subject)
+esc_enable_2:  true             # Starcourt-ESC2       (enrollment agent via Code Signing)
+esc_enable_3:  true             # Starcourt-Enrollment-Agent (Cert Request Agent EKU)
+esc_enable_5:  true             # CA object ACL -> HAWKINS\Administrator
+esc_enable_8:  true             # web enrollment over HTTP
+esc_enable_certifried: true     # CVE-2022-26923 (MachineAccountQuota)
+
+# Planned only (Notion stubs / ADVANCED) — leave OFF until built
+esc_enable_6:  false
+esc_enable_10: false
+esc_enable_14: false
+
+# ESC5 grantee (gets Issue&Manage Certificates + Manage CA on the CA object)
+esc5_principal: "HAWKINS\\Administrator"

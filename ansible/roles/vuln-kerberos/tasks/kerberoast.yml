@@ -1,0 +1,9 @@
+---
+# kerberoast.yml — Kerberoasting surface.
+# The actual surface (SPN + weak password) is created in ad-objects from each
+# user's 'kerberoast' flag; this file just documents/validates that intent so
+# the role is self-explaining when run standalone.
+- name: "Note: Kerberoasting surface is the SPNs set in ad-objects (weak pw users)"
+  ansible.builtin.debug:
+    msg: "Kerberoastable accounts carry 'kerberoast' flag + weak password in data/users_*.yml"
+  when: krb_vulns | selectattr('params.mode','equalto','kerberoast') | list | length > 0

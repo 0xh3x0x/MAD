@@ -1,0 +1,107 @@
+---
+# =====================================================================
+# linux-kerberos — DND-SERVER (Ubuntu). SSSD domain integration + the
+# deliberate weakness: a readable keytab holding a domain account's key,
+# so an attacker who lands a low-priv SSH shell can extract and reuse it.
+# Connection is SSH (set in inventory). Becomes root via sudo.
+# =====================================================================
+- name: Install Kerberos + SSSD packages
+  become: true
+  ansible.builtin.apt:
+    name:
+      - krb5-user
+      - sssd
+      - sssd-tools
+      - realmd
+      - adcli
+      - samba-common-bin
+      - libnss-sss
+      - libpam-sss
+    state: present
+    update_cache: true
+
+- name: Deploy /etc/krb5.conf (realm {{ hostvars[inventory_hostname].kerberos_realm | default("HAWKINS.MAD") }})
+  become: true
+  ansible.builtin.copy:
+    dest: /etc/krb5.conf
+    content: |
+      [libdefaults]
+        default_realm = HAWKINS.MAD
+        dns_lookup_kdc = true
+        dns_lookup_realm = false
+        rdns = false
+        forwardable = true
+      [realms]
+        HAWKINS.MAD = {
+          kdc = vecna-dc01.hawkins.mad
+          admin_server = vecna-dc01.hawkins.mad
+        }
+      [domain_realm]
+        .hawkins.mad = HAWKINS.MAD
+        hawkins.mad = HAWKINS.MAD
+    mode: "0644"
+
+- name: Join the domain with realmd (best-effort; DC must be up first)
+  become: true
+  ansible.builtin.shell: |
+    echo '{{ domain_admin_password }}' | realm join -U '{{ domain_admin_user }}' HAWKINS.MAD
+  args:
+    creates: /etc/sssd/sssd.conf
+  register: realm_join
+  ignore_errors: true
+
+- name: Restrict SSH to the "linux users" AD group (realmd)
+  become: true
+  ansible.builtin.shell: |
+    realm deny --all
+    realm permit -g 'linux users'
+  ignore_errors: true
+
+- name: Local root account server_admin (password SSH allowed via Match block)
+  become: true
+  ansible.builtin.user:
+    name: server_admin
+    password: "{{ 'DnD@Game!' | password_hash('sha512') }}"
+    groups: sudo
+    shell: /bin/bash
+    append: true
+
+# ---- the planted vuln: a world-readable keytab for svc.mssql ----
+- name: Ensure the keytab backup directory exists
+  become: true
+  ansible.builtin.file:
+    path: /opt/backup
+    state: directory
+    mode: "0755"
+
+- name: Generate a keytab for {{ keytab_principal | default('svc.mssql') }}
+  become: true
+  ansible.builtin.shell: |
+    set -e
+    PRINC='{{ keytab_principal | default("svc.mssql") }}@HAWKINS.MAD'
+    printf 'addent -password -p %s -k 1 -e aes256-cts-hmac-sha1-96\n{{ svc_mssql_password | default("SQLisFunn?") }}\nwrite_kt /opt/backup/svc.mssql.keytab\nquit\n' "$PRINC" | ktutil
+    test -s /opt/backup/svc.mssql.keytab
+  args:
+    creates: /opt/backup/svc.mssql.keytab
+  environment:
+    KRB5_CONFIG: /etc/krb5.conf
+
+- name: Make the keytab readable (the misconfig an attacker finds)
+  become: true
+  ansible.builtin.file:
+    path: /opt/backup/svc.mssql.keytab
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Breadcrumb — a cron/script that references the keytab
+  become: true
+  ansible.builtin.copy:
+    dest: /opt/backup/nightly-sync.sh
+    mode: "0755"
+    content: |
+      #!/bin/bash
+      # Nightly MSSQL sync — authenticates with the service keytab.
+      kinit -kt /opt/backup/svc.mssql.keytab {{ keytab_principal | default('svc.mssql') }}@HAWKINS.MAD
+      kvno MSSQLSvc/ARCADE-PC01.HAWKINS.MAD:1433
+      # ... bcp/sqlcmd export of the arcade DB would go here ...

@@ -1,0 +1,53 @@
+---
+# =====================================================================
+# STARCOURT.MAD — ADCS forest (RECONCILED against Notion ADCS pages).
+# Enrollees that matter:
+#   grigori        -> ESC2 (enrollment agent)
+#   mall.security  -> ESC3 + ESC5
+#   IT-Support grp -> ESC1 enroll rights
+#   any user       -> ESC8 (web enrollment)
+# =====================================================================
+
+ous:
+  - "Starcourt_Staff"
+  - "PKI"
+
+groups:
+  - name: "IT-Support"
+    scope: global
+    ou: "PKI"
+    description: "ESC1 enroll rights on Starcourt-User-ESC1."
+    members: ["grigori", "mall.security"]
+
+users:
+  - samaccountname: security.admin
+    name: "Security Admin"
+    ou: "Starcourt_Staff"
+    password: "SecurityisMyth"
+    groups: ["Domain Admins"]
+    description: "STARCOURT Domain Admin."
+
+  - samaccountname: grigori
+    name: "Grigori"
+    ou: "Starcourt_Staff"
+    password: "grigori"
+    description: "ESC2 enrollment-agent enrollee (password == username)."
+  - samaccountname: mall.security
+    name: "Mall Security"
+    ou: "Starcourt_Staff"
+    password: "SecureMall@1985"
+    description: "ESC3 + ESC5 path -> DA."
+  - samaccountname: ca.admin
+    name: "CA Admin"
+    ou: "PKI"
+    password: "ADCS@1985"
+    description: "PKI operator persona."
+
+  # ---- population ----
+  - { samaccountname: robin.buckley,   name: "Robin Buckley",    ou: "Starcourt_Staff", password: "buckleysgurl" }
+  - { samaccountname: steve.scooper,   name: "Steve (Scoops)",   ou: "Starcourt_Staff", password: "number1babysitter" }
+  - { samaccountname: murry.bauman,    name: "Murray Bauman",    ou: "Starcourt_Staff", password: "yojournalist" }
+  - { samaccountname: joyce.byers,     name: "Joyce Byers",      ou: "Starcourt_Staff", password: "ilovebob!!" }
+  - { samaccountname: jonathan.byers,  name: "Jonathan Byers",   ou: "Starcourt_Staff", password: "ilovenancy1" }
+  - { samaccountname: alexei.ivanov,   name: "Alexei Ivanov",    ou: "Starcourt_Staff", password: "russiandude" }
+  - { samaccountname: suzie.bingham,   name: "Suzie Bingham",    ou: "Starcourt_Staff", password: "geniusgirl" }

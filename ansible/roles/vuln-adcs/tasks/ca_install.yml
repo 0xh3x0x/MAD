@@ -1,0 +1,39 @@
+---
+# ca_install.yml — stand up the Enterprise Root CA on STARCOURT-DC03.
+# Installs the AD CS role services, the CA itself, Web Enrollment (ESC8), and
+# PSPKI (used by the ESC template / ESC5 steps).
+- name: Install AD CS role services
+  ansible.windows.win_feature:
+    name:
+      - ADCS-Cert-Authority
+      - ADCS-Web-Enrollment      # ESC8
+      - RSAT-ADCS
+      - RSAT-ADCS-Mgmt
+    include_management_tools: true
+    state: present
+
+- name: Configure Enterprise Root CA ({{ ca_common_name }})
+  ansible.windows.win_powershell:
+    script: |
+      try { Get-CertificationAuthority -ErrorAction Stop | Out-Null; $Ansible.Changed = $false }
+      catch {
+        Install-AdcsCertificationAuthority -CAType EnterpriseRootCA `
+          -CACommonName "{{ ca_common_name }}" -KeyLength 2048 `
+          -HashAlgorithmName SHA256 -ValidityPeriod Years -ValidityPeriodUnits 5 -Force
+        $Ansible.Changed = $true
+      }
+  ignore_errors: true
+
+- name: Configure Web Enrollment (ESC8 — HTTP, no HTTPS/EPA)
+  ansible.windows.win_powershell:
+    script: |
+      Install-AdcsWebEnrollment -Force -ErrorAction SilentlyContinue
+      $Ansible.Changed = $true
+  when: esc_enable_8 | bool
+  ignore_errors: true
+
+- name: Install PSPKI for template/CA management
+  ansible.windows.win_shell: |
+    Install-PackageProvider -Name NuGet -Force -EA SilentlyContinue | Out-Null
+    Install-Module -Name PSPKI -Force -AllowClobber -EA SilentlyContinue
+  ignore_errors: true

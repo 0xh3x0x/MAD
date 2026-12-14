@@ -1,0 +1,238 @@
+# AUTO-GENERATED from data/machines.yml by scripts/gen_inventory.py
+# Do not edit by hand - edit machines.yml and regenerate.
+# Connection vars live in ansible/inventory/group_vars/*.yml
+all:
+  children:
+    adcs:
+      hosts:
+        MAD-STARCOURT-DC03:
+          ansible_host: 127.0.0.1
+          machine_name: STARCOURT-DC03
+          machine_os: windows
+          dns_servers: &id002
+          - 172.16.56.155
+          - 172.16.56.110
+          ansible_port: 55155
+          lab_ip: 172.16.56.155
+          configure_lab_ip: true
+    child_dc:
+      hosts:
+        MAD-BRENNER-DC02:
+          ansible_host: 127.0.0.1
+          machine_name: BRENNER-DC02
+          machine_os: windows
+          dns_servers: &id001
+          - 172.16.56.110
+          - 172.16.56.115
+          ansible_port: 55115
+          lab_ip: 172.16.56.115
+          configure_lab_ip: true
+    delegation:
+      hosts:
+        MAD-LAB-SYSTEM01:
+          ansible_host: 127.0.0.1
+          machine_name: LAB-SYSTEM01
+          machine_os: windows
+          dns_servers: &id005
+          - 172.16.56.115
+          - 172.16.56.110
+          ansible_port: 55130
+          lab_ip: 172.16.56.130
+          configure_lab_ip: true
+    domain_controllers:
+      hosts:
+        MAD-VECNA-DC01:
+          ansible_host: 127.0.0.1
+          machine_name: VECNA-DC01
+          machine_os: windows
+          dns_servers: &id003
+          - 172.16.56.110
+          - 172.16.56.115
+          ansible_port: 55110
+          lab_ip: 172.16.56.110
+          configure_lab_ip: true
+        MAD-BRENNER-DC02:
+          ansible_host: 127.0.0.1
+          machine_name: BRENNER-DC02
+          machine_os: windows
+          dns_servers: *id001
+          ansible_port: 55115
+          lab_ip: 172.16.56.115
+          configure_lab_ip: true
+        MAD-STARCOURT-DC03:
+          ansible_host: 127.0.0.1
+          machine_name: STARCOURT-DC03
+          machine_os: windows
+          dns_servers: *id002
+          ansible_port: 55155
+          lab_ip: 172.16.56.155
+          configure_lab_ip: true
+    hawkins:
+      hosts:
+        MAD-VECNA-DC01:
+          ansible_host: 127.0.0.1
+          machine_name: VECNA-DC01
+          machine_os: windows
+          dns_servers: *id003
+          ansible_port: 55110
+          lab_ip: 172.16.56.110
+          configure_lab_ip: true
+        MAD-ARCADE-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: ARCADE-PC01
+          machine_os: windows
+          dns_servers: &id007
+          - 172.16.56.110
+          ansible_port: 55120
+          lab_ip: 172.16.56.120
+          configure_lab_ip: true
+        MAD-DND-SERVER:
+          ansible_host: 172.16.56.125
+          machine_name: DND-SERVER
+          machine_os: linux
+          dns_servers: &id004
+          - 172.16.56.110
+          ansible_connection: ssh
+          ansible_user: vagrant
+          ansible_port: 22
+          ansible_ssh_common_args: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+    host_vulns:
+      hosts:
+        MAD-BYERS-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: BYERS-PC01
+          machine_os: windows
+          dns_servers: &id006
+          - 172.16.56.115
+          - 172.16.56.110
+          ansible_port: 55135
+          lab_ip: 172.16.56.135
+          configure_lab_ip: true
+    kerberos_linux:
+      hosts:
+        MAD-DND-SERVER:
+          ansible_host: 172.16.56.125
+          machine_name: DND-SERVER
+          machine_os: linux
+          dns_servers: *id004
+          ansible_connection: ssh
+          ansible_user: vagrant
+          ansible_port: 22
+          ansible_ssh_common_args: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+    lab_hawkins:
+      hosts:
+        MAD-BRENNER-DC02:
+          ansible_host: 127.0.0.1
+          machine_name: BRENNER-DC02
+          machine_os: windows
+          dns_servers: *id001
+          ansible_port: 55115
+          lab_ip: 172.16.56.115
+          configure_lab_ip: true
+        MAD-LAB-SYSTEM01:
+          ansible_host: 127.0.0.1
+          machine_name: LAB-SYSTEM01
+          machine_os: windows
+          dns_servers: *id005
+          ansible_port: 55130
+          lab_ip: 172.16.56.130
+          configure_lab_ip: true
+        MAD-BYERS-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: BYERS-PC01
+          machine_os: windows
+          dns_servers: *id006
+          ansible_port: 55135
+          lab_ip: 172.16.56.135
+          configure_lab_ip: true
+    linux:
+      hosts:
+        MAD-DND-SERVER:
+          ansible_host: 172.16.56.125
+          machine_name: DND-SERVER
+          machine_os: linux
+          dns_servers: *id004
+          ansible_connection: ssh
+          ansible_user: vagrant
+          ansible_port: 22
+          ansible_ssh_common_args: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+    mssql:
+      hosts:
+        MAD-ARCADE-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: ARCADE-PC01
+          machine_os: windows
+          dns_servers: *id007
+          ansible_port: 55120
+          lab_ip: 172.16.56.120
+          configure_lab_ip: true
+    root_dc:
+      hosts:
+        MAD-VECNA-DC01:
+          ansible_host: 127.0.0.1
+          machine_name: VECNA-DC01
+          machine_os: windows
+          dns_servers: *id003
+          ansible_port: 55110
+          lab_ip: 172.16.56.110
+          configure_lab_ip: true
+        MAD-STARCOURT-DC03:
+          ansible_host: 127.0.0.1
+          machine_name: STARCOURT-DC03
+          machine_os: windows
+          dns_servers: *id002
+          ansible_port: 55155
+          lab_ip: 172.16.56.155
+          configure_lab_ip: true
+    servers:
+      hosts:
+        MAD-ARCADE-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: ARCADE-PC01
+          machine_os: windows
+          dns_servers: *id007
+          ansible_port: 55120
+          lab_ip: 172.16.56.120
+          configure_lab_ip: true
+        MAD-LAB-SYSTEM01:
+          ansible_host: 127.0.0.1
+          machine_name: LAB-SYSTEM01
+          machine_os: windows
+          dns_servers: *id005
+          ansible_port: 55130
+          lab_ip: 172.16.56.130
+          configure_lab_ip: true
+    starcourt:
+      hosts:
+        MAD-STARCOURT-DC03:
+          ansible_host: 127.0.0.1
+          machine_name: STARCOURT-DC03
+          machine_os: windows
+          dns_servers: *id002
+          ansible_port: 55155
+          lab_ip: 172.16.56.155
+          configure_lab_ip: true
+    web:
+      hosts:
+        MAD-LAB-SYSTEM01:
+          ansible_host: 127.0.0.1
+          machine_name: LAB-SYSTEM01
+          machine_os: windows
+          dns_servers: *id005
+          ansible_port: 55130
+          lab_ip: 172.16.56.130
+          configure_lab_ip: true
+    workstations:
+      hosts:
+        MAD-BYERS-PC01:
+          ansible_host: 127.0.0.1
+          machine_name: BYERS-PC01
+          machine_os: windows
+          dns_servers: *id006
+          ansible_port: 55135
+          lab_ip: 172.16.56.135
+          configure_lab_ip: true
+  vars:
+    hawkins_root_dc_ip: 172.16.56.110
+    parent_dc_ip: 172.16.56.110
+    trust_target_dc_ip: 172.16.56.110

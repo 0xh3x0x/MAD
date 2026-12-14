@@ -1,0 +1,69 @@
+---
+# install.yml — SQL Server Express (the MSSQL attack surface) + the SqlServer
+# PowerShell module, installed via Chocolatey (direct microsoft.com links rotate
+# and 400/404). Needs internet on the guest. Best-effort: kept non-blocking so a
+# download/reboot hiccup never stops the rest of the lab — re-running menu [2]
+# simply resumes it.
+- name: Ensure Chocolatey is installed
+  ansible.windows.win_shell: |
+    if (-not (Get-Command choco.exe -ErrorAction SilentlyContinue)) {
+      Set-ExecutionPolicy Bypass -Scope Process -Force
+      [System.Net.ServicePointManager]::SecurityProtocol = 3072
+      iex ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+    }
+  when: sql_svc.exists is not defined or not sql_svc.exists
+  ignore_errors: true
+
+# Chocolatey REFUSES to install SQL Server while Windows has a pending-reboot
+# flag set — and base rename + domain join leave exactly that flag. Clear it
+# first, otherwise the install fails before it starts (the error you saw).
+- name: Reboot ARCADE if a reboot is pending (so Chocolatey will install SQL)
+  ansible.windows.win_powershell:
+    script: |
+      $pending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+                 (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
+                 (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations -EA SilentlyContinue)
+      $Ansible.Result = @{ pending = [bool]$pending }
+      $Ansible.Changed = $false
+  register: arcade_pending
+  when: sql_svc.exists is not defined or not sql_svc.exists
+
+- name: Perform the pending reboot
+  ansible.windows.win_reboot:
+    reboot_timeout: 1200
+  when:
+    - sql_svc.exists is not defined or not sql_svc.exists
+    - arcade_pending.result.pending | default(false)
+
+- name: Install SQL Server Express (SQLEXPRESS instance) via Chocolatey
+  ansible.windows.win_shell: >-
+    choco install sql-server-express -y --no-progress --execution-timeout=7200
+  when: sql_svc.exists is not defined or not sql_svc.exists
+  register: choco_sql
+  changed_when: choco_sql.rc == 0
+  failed_when: false   # 3010/1641 = success-but-reboot; never block the lab
+
+- name: Reboot after the SQL install if it asked for one
+  ansible.windows.win_reboot:
+    reboot_timeout: 1800
+  when:
+    - choco_sql is not skipped
+    - choco_sql.rc | default(0) in [3010, 1641, 350]
+
+# Server 2019 breaks PSGallery installs two ways: the gallery is not registered,
+# and the default TLS excludes 1.2 so the feed is unreachable. Fix both (TLS 1.2,
+# NuGet provider, register the gallery), then install the module.
+# NOTE: no inline comments inside the win_shell script below — win_shell is a
+# free-form module and an apostrophe there reads as an unbalanced quote.
+- name: Install the SqlServer PowerShell module (for Invoke-Sqlcmd)
+  ansible.windows.win_shell: |
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072
+    Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -EA SilentlyContinue | Out-Null
+    if (-not (Get-PSRepository -Name PSGallery -EA SilentlyContinue)) {
+      Register-PSRepository -Default -EA SilentlyContinue
+    }
+    Set-PSRepository -Name PSGallery -InstallationPolicy Trusted -EA SilentlyContinue
+    if (-not (Get-Module -ListAvailable SqlServer)) {
+      Install-Module -Name SqlServer -Force -AllowClobber -Scope AllUsers
+    }
+  ignore_errors: true

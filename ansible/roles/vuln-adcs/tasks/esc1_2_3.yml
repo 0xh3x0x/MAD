@@ -1,0 +1,13 @@
+---
+# esc1_2_3.yml — create + publish the vulnerable certificate templates
+# (ESC1: enrollee-supplies-subject + client-auth; ESC2: Any Purpose/SubCA;
+#  ESC3: enrollment-agent). Template names match the Notion build; the logic
+# lives in templates/esc_templates.ps1.j2.
+- name: Render ESC template-creation script
+  ansible.windows.win_template:
+    src: esc_templates.ps1.j2
+    dest: C:\MAD\esc_templates.ps1
+
+- name: Create + publish vulnerable templates
+  ansible.windows.win_shell: powershell.exe -ExecutionPolicy Bypass -File C:\MAD\esc_templates.ps1
+  ignore_errors: true

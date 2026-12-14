@@ -1,0 +1,13 @@
+---
+# gmsa.yml — gMSA read right (e.g. will.byers -> HawkinsGMSA$).
+# Grants PrincipalsAllowedToRetrieveManagedPassword so the retriever can read
+# the gMSA's NTLM hash. Consumes acl_vulns entries that carry params.gmsa.
+- name: Grant gMSA retrieve-managed-password right
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      Set-ADServiceAccount -Identity '{{ item.params.gmsa }}' `
+        -PrincipalsAllowedToRetrieveManagedPassword '{{ item.params.retriever }}'
+      $Ansible.Changed = $true
+  loop: "{{ acl_vulns | selectattr('params.gmsa', 'defined') | list }}"
+  loop_control: { label: "{{ item.id }}: {{ item.params.retriever }} reads {{ item.params.gmsa }}" }

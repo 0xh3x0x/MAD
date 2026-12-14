@@ -1,0 +1,56 @@
+---
+# =====================================================================
+# Global vars for every host.
+# SECURITY: creds below are the Vagrant box defaults used ONLY to bootstrap
+# provisioning on an isolated host-only network. For anything less throwaway,
+# move them into an ansible-vault file (group_vars/vault.yml) and reference
+# them here. Never expose this lab to a routable network.
+# =====================================================================
+
+# ---- WinRM bootstrap (local admin that ships on the gusztavvargadr box) ----
+box_admin_password: "vagrant"
+ansible_user: vagrant
+ansible_password: "{{ box_admin_password }}"
+ansible_connection: winrm
+ansible_port: 5985
+ansible_winrm_transport: ntlm
+ansible_winrm_scheme: http
+ansible_winrm_server_cert_validation: ignore
+# DCs do a lot of slow work (dcpromo, reboots); give WinRM room so the
+# connection doesn't drop mid-task. read_timeout MUST be > operation_timeout.
+ansible_winrm_operation_timeout_sec: 150
+ansible_winrm_read_timeout_sec: 200
+
+# ---- Provisioning admin (post-promotion) ----
+# After dcpromo the ONLY guaranteed privileged account is the built-in
+# Administrator: it becomes the domain's built-in Administrator (a member of
+# Domain Admins AND Enterprise Admins) and is validated locally on each DC. The
+# migrated 'vagrant' account, by contrast, is just a plain domain user until it
+# is explicitly elevated — so we connect as <DOMAIN>\Administrator for every
+# privileged operation. On the gusztavvargadr boxes the built-in Administrator
+# password is the same box default as vagrant ('vagrant'); override here if your
+# box differs.
+domain_admin_user: "Administrator"
+domain_admin_password: "{{ box_admin_password }}"
+
+# ---- Lab-wide fallbacks (real per-user passwords live in data/users_*.yml) ----
+lab_default_password: "Password123!"
+lab_weak_password:    "Summer2024!"
+dsrm_password:        "Dsrm!Pass2024"       # DC safe-mode / restore password
+svc_mssql_password:   "SQLisFunn?"          # used by linux-kerberos keytab gen
+
+# ---- Attack-surface mode (from config.yml, injected by mad.py) ----
+attack_surface: lab          # lab | evade
+# In 'lab' mode we weaken the host so the technique is the lesson, not the EDR.
+defender_disabled: "{{ attack_surface == 'lab' }}"
+amsi_disabled:     "{{ attack_surface == 'lab' }}"
+wdigest_plaintext: "{{ attack_surface == 'lab' }}"
+
+# Sysmon needs internet (or a pre-staged binary) — the lab is offline, so OFF
+# by default. See roles/base/tasks/sysmon.yml to enable with a staged Sysmon.
+enable_sysmon: false
+
+# ---- Time: AD is allergic to clock skew; pin all hosts to the root DC ----
+# NOTE: hawkins_root_dc_ip / parent_dc_ip / trust_target_dc_ip are now DERIVED
+# from data/machines.yml and injected by gen_inventory.py into the inventory's
+# all.vars — so the lab subnet lives in ONE place (machines.yml).

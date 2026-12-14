@@ -1,0 +1,93 @@
+---
+- name: Check whether this host is already a DC for {{ domain_fqdn }}
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'SilentlyContinue'
+      $d = Get-ADDomain -ErrorAction SilentlyContinue
+      $Ansible.Result = if ($d -and $d.DNSRoot -eq '{{ domain_fqdn }}') { $true } else { $false }
+      $Ansible.Changed = $false
+  register: is_dc
+
+- name: Install new forest {{ domain_fqdn }} (and reboot from this same session)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ADDSDeployment
+      $sec = ConvertTo-SecureString '{{ dsrm_password }}' -AsPlainText -Force
+      Install-ADDSForest `
+        -DomainName '{{ domain_fqdn }}' `
+        -DomainNetbiosName '{{ domain_netbios }}' `
+        -ForestMode '{{ forest_mode }}' `
+        -DomainMode '{{ domain_mode }}' `
+        -SafeModeAdministratorPassword $sec `
+        -InstallDns `
+        -Force `
+        -NoRebootOnCompletion
+      # CRITICAL: trigger the reboot HERE, inside the session that just ran the
+      # install. Once Install-ADDSForest has run, the local SAM is being torn
+      # down, so a NEW WinRM connection authenticating as the local 'vagrant'
+      # account is rejected ("credentials were rejected by the server"), and the
+      # domain 'vagrant' account doesn't exist until after the reboot. That left
+      # a window where no fresh connection could auth. This session is already
+      # authenticated, so scheduling the reboot from it needs no reconnect. The
+      # /t delay lets WinRM return this result cleanly before the box goes down.
+      shutdown /r /t 60 /c "MAD dcpromo" 2>&1 | Out-Null
+      $Ansible.Changed = $true
+  when: not is_dc.result
+  register: promote_root
+  # The scheduled reboot may drop the connection during cleanup; expected, not
+  # a failure. The wait below reconnects as the domain Administrator.
+  ignore_unreachable: true
+
+# After the reboot this is a DC. Reconnect as <DOMAIN>\Administrator — the
+# built-in admin is guaranteed to be a Domain + Enterprise Admin, whereas the
+# migrated 'vagrant' account is only a plain domain user until we elevate it.
+- name: Switch to the built-in domain Administrator
+  set_fact:
+    ansible_user: "{{ domain_netbios }}\\{{ domain_admin_user }}"
+    ansible_password: "{{ domain_admin_password }}"
+
+- name: Wait for the DC to come back and answer as a domain controller
+  ansible.builtin.wait_for_connection:
+    delay: 30
+    timeout: 600
+  when: not is_dc.result
+
+# ADWS (the service the AD PowerShell module talks to) can take minutes to
+# answer on a freshly promoted DC. Poll with SHORT calls retried by Ansible
+# (not one long silent PowerShell loop, which can trip WinRM's read timeout),
+# and give it a generous window for slow hardware. Nudge ADWS to start too.
+- name: Wait for AD web services to answer (up to ~12 min)
+  ansible.windows.win_powershell:
+    script: |
+      $svc = Get-Service ADWS -ErrorAction SilentlyContinue
+      if ($svc -and $svc.Status -ne 'Running') { Start-Service ADWS -ErrorAction SilentlyContinue }
+      try { Get-ADDomain -Server localhost -ErrorAction Stop | Out-Null; $Ansible.Result = $true }
+      catch { $Ansible.Result = $false }
+      $Ansible.Changed = $false
+  register: ad_ready
+  until: ad_ready.result
+  retries: 48
+  delay: 15
+
+# We connect as Administrator (above), so this now actually succeeds. Keep the
+# 'vagrant' account privileged too, as a convenience login for the lab. Idempotent.
+- name: Also keep 'vagrant' as a Domain + Enterprise Admin (convenience login)
+  ansible.windows.win_powershell:
+    script: |
+      Import-Module ActiveDirectory
+      foreach ($g in @('Domain Admins','Enterprise Admins')) {
+        $grp = Get-ADGroup -Identity $g -ErrorAction SilentlyContinue
+        if ($grp) {
+          $already = Get-ADGroupMember -Identity $g -ErrorAction SilentlyContinue |
+                     Where-Object { $_.SamAccountName -eq 'vagrant' }
+          if (-not $already) { Add-ADGroupMember -Identity $g -Members vagrant }
+        }
+      }
+      $Ansible.Changed = $true
+  ignore_errors: true
+
+- name: Add UPN suffix {{ upn_suffix }}
+  ansible.windows.win_powershell:
+    script: |
+      Set-ADForest -Identity '{{ domain_fqdn }}' -UPNSuffixes @{add='{{ upn_suffix }}'} -ErrorAction SilentlyContinue
+      $Ansible.Changed = $false
